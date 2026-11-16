@@ -37,7 +37,7 @@ Keep changes small: contracts and deterministic tests, implementation, then host
 | --- | --- | --- | --- |
 | D01 | Product shape | Accepted: host-neutral SDK, thin CLI first, editor-compatible contracts; editor UI remains deferred | Established; [ADR 0002](../docs/decisions/0002-mvp-product-boundary.md) |
 | D02 | Language/runtime/package tooling | Accepted: Node 24 baseline, TypeScript 7, pnpm 12 workspaces, ESM/NodeNext packages, explicit exports | P00; [ADR 0003](../docs/decisions/0003-runtime-and-package-tooling.md) |
-| D03 | First model provider and model | Open; choose tool support, streaming, retention needs, cost, and credentials through a small spike | P00 |
+| D03 | First model provider and model | Provisionally selected: OpenAI Responses API with `gpt-6.1-sol`, `store: false`; credentialed spike evidence pending | P00; [ADR 0004](../docs/decisions/0004-first-model-provider.md) |
 | D04 | Initial operating systems | Accepted: Ubuntu 24.04 LTS x86-64 is the first verified target; other platforms require the Phase 05 platform suite | P00; [ADR 0001](../docs/decisions/0001-initial-repository-and-platform-support.md) |
 | D05 | Initial repositories/languages | Accepted: TypeScript/JavaScript in one local Git worktree, evaluated from 1–10,000 eligible files and up to 100 MiB | P00; [ADR 0001](../docs/decisions/0001-initial-repository-and-platform-support.md) |
 | D06 | Execution isolation | Open; select an enforceable adapter and define unsupported behavior | P00 design, P04 implementation |

@@ -14,7 +14,7 @@ Deliverables: decision records, SDK contract draft, fixture inventory, threat mo
 ## 00.B — Validate technology and API choices
 
 - [x] **P00.B.1:** Compare runtime/package constraints for a TypeScript SDK, CLI, and future VS Code host using current official documentation. Select tooling and pin the initial supported runtime. See [Decision 0003](../../docs/decisions/0003-runtime-and-package-tooling.md) and [the runtime pin](../../.node-version).
-- [ ] **P00.B.2:** Spike one model provider's streaming, tool requests, cancellation, errors, usage reporting, and context limits. Use synthetic input and an explicit cost ceiling.
+- [ ] **P00.B.2:** Spike one model provider's streaming, tool requests, cancellation, errors, usage reporting, and context limits. Use synthetic input and an explicit cost ceiling. OpenAI Responses spike and offline checks are ready; credentialed streaming/tool/usage/cancellation evidence is pending. See [Decision 0004](../../docs/decisions/0004-first-model-provider.md) and the [spike](../../spikes/openai-responses/README.md).
 - [ ] **P00.B.3:** Finalize [library contracts](../library-contracts.md): lifecycle, events, adapters, public types, approvals, structured errors, and ownership/disposal rules.
 - [ ] **P00.B.4:** Define package export and versioning strategy. Decide whether the first distribution is private/internal or public and select a license before release.
 - [ ] **P00.B.5:** Document the future preference, skill, and workflow boundaries; reserve stable feedback target IDs and a replaceable orchestration interface. Record LangGraph as a candidate for a later runtime spike without making the canvas or personalization a prerequisite for MVP.
