@@ -52,6 +52,21 @@ Production examples must demonstrate cleanup in `finally`, cancellation of pendi
 
 The provider cannot access adapters directly. The core dispatcher is the only path from a model tool request to workspace or process operations.
 
+## Provider configuration and wrappers
+
+The active AI provider is runtime configuration, not a core dependency. A host
+or composition package selects a provider and model, obtains credentials from
+its secret source, and constructs the corresponding wrapper implementing
+`ProviderAdapter`. Each wrapper owns its vendor SDK or HTTP protocol and maps
+normalized SDK requests/events to and from that provider's native API.
+
+Core never switches on vendor names and never receives vendor request, response,
+error, usage, or credential types. Adding or changing a provider wrapper must
+not change session lifecycle, tool authorization, approval, or public event
+contracts. All wrappers must pass the same provider conformance suite and report
+capabilities so unsupported behavior fails during session setup rather than
+mid-run.
+
 ## Run state and events
 
 Proposed states: `created → running ↔ awaiting_approval → completed | failed | cancelled`. An approval timeout yields a documented failure or denial result; it must not approve by default. Terminal transitions occur exactly once. Closing an instance cancels active runs and releases adapter resources according to documented ownership rules.

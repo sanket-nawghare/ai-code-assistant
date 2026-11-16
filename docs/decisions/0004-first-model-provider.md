@@ -25,6 +25,14 @@ adapter. Pin the initial evaluated model to `gemini-3.5-flash`, with low
 thinking, `store: false`, explicit input/output budgets, and the provider model
 kept configurable behind the adapter.
 
+This selects the first implementation, not a permanent vendor dependency. AI
+provider and model selection are host/runtime configuration. A provider wrapper
+implements the common `ProviderAdapter` contract and is solely responsible for
+communicating with its vendor API, translating requests, streams, tool calls,
+usage, errors, cancellation, and retention controls. Core must not branch on a
+provider name or import a provider SDK. Additional wrappers such as OpenAI or a
+local runtime can be selected without changing the public assistant API.
+
 `gemini-3.8-flash` remains the preferred evaluation upgrade when capacity is
 stable. During the credentialed spike, both `gemini-3.8-flash` and
 `gemini-3.6-flash` returned transient `UNAVAILABLE` high-demand errors, while

@@ -25,6 +25,9 @@ public shape; implementation-only fields and helpers are omitted.
    signatures or serialized records.
 6. Closing or disposing is idempotent, bounded, and never revives authority or
    silently resumes an interrupted side effect.
+7. Provider selection is runtime composition. Core depends only on
+   `ProviderAdapter`; a vendor wrapper translates the normalized contract to its
+   API and must not leak vendor types, credentials, or lifecycle semantics.
 
 ## Public entry point
 
@@ -281,6 +284,10 @@ export interface SessionStore extends DisposableAdapter {
 - Provider events contain normalized text deltas, tool requests, terminal
   provider state, usage, and provider errors. They never expose hidden reasoning
   and never contain executable callbacks.
+- The host or composition layer constructs exactly one active provider wrapper
+  from provider/model configuration and secret references. Core does not branch
+  on provider names. Gemini, OpenAI, and future local wrappers implement the same
+  interface and conformance suite; capability differences are explicit data.
 - Workspace reads return content, canonical public resource, content version,
   encoding/line-ending metadata, and truncation status. The adapter rechecks
   path containment/exclusions at access and write time.
@@ -462,6 +469,9 @@ exit and garbage collection are not lifecycle mechanisms.
   of the npm package version. Unsupported future major schemas fail closed.
 - Provider model names, prompts, internal orchestration, and adapter SDK types
   are configuration/implementation details, not core compatibility promises.
+- Replacing one conforming provider wrapper with another does not change the
+  assistant/session/run API. Provider-specific configuration may evolve within
+  its wrapper without becoming a serialized core contract.
 
 ## Required contract examples
 
