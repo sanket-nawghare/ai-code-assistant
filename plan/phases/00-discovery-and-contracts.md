@@ -8,7 +8,7 @@ Deliverables: decision records, SDK contract draft, fixture inventory, threat mo
 
 - [x] **P00.A.1:** Turn the [product scenarios](../product-scope.md) into acceptance cases with inputs, expected evidence, and failure behavior. See [MVP acceptance cases](../../docs/acceptance-cases.md).
 - [x] **P00.A.2:** Choose initial repository languages, size range, operating systems, and expected developer environment. Record unsupported cases explicitly. See [Decision 0001](../../docs/decisions/0001-initial-repository-and-platform-support.md).
-- [ ] **P00.A.3:** Confirm the MVP boundary: SDK plus CLI, one provider, repository Q&A, reviewed edits, controlled validation. Keep editor UI and hosted features in later phases.
+- [x] **P00.A.3:** Confirm the MVP boundary: SDK plus CLI, one provider, repository Q&A, reviewed edits, controlled validation. Keep editor UI and hosted features in later phases. See [Decision 0002](../../docs/decisions/0002-mvp-product-boundary.md).
 - [ ] **P00.A.4:** Establish fixture repositories and the initial evaluation task set, including held-out tasks and adversarial cases.
 
 ## 00.B — Validate technology and API choices
