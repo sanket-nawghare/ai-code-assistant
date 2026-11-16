@@ -13,7 +13,7 @@ CLI host                     VS Code host (later)        Other SDK consumers
                                   |
             Context selection + policy + tool dispatcher
                                   |
-          Provider | Workspace | Executor | Store | Telemetry
+      Provider wrapper | Workspace | Executor | Store | Telemetry
                         injectable adapters
 ```
 
@@ -22,7 +22,8 @@ CLI host                     VS Code host (later)        Other SDK consumers
 ```text
 packages/
   core/                    # Public SDK, contracts, orchestration, policy
-  provider-<selected>/     # First production provider adapter
+  provider-gemini/         # Gemini API wrapper implementing ProviderAdapter
+  provider-<vendor>/       # Optional additional provider wrappers
   workspace-local/         # Local filesystem/search and patch application
   executor-local/          # Process execution and supported isolation
   storage-local/           # Optional local session store
@@ -48,7 +49,7 @@ Keep contracts in `core` initially; split a contracts package only if packaging 
 | Component | Owns | Must not own |
 | --- | --- | --- |
 | Core | Session lifecycle, context budget, run loop, tool schema, approval validation, result synthesis | Terminal prompts, editor APIs, provider-specific public types |
-| Provider adapter | Authentication injection, streaming normalization, capability reporting, usage normalization | Deciding whether a tool is authorized |
+| Provider wrapper/adapter | Translate normalized requests to one vendor API; inject authentication; normalize streams, errors, capabilities, and usage | Leaking vendor types into core or deciding whether a tool is authorized |
 | Workspace adapter | Authorized search/read, file versions, proposals, guarded writes, recovery receipts | Trusting model-selected paths without validation |
 | Executor adapter | Command preview, process lifecycle, output bounds, timeout, isolation capability reporting | Implicit permission escalation or credential harvesting |
 | Session store | Versioned records, retention, reload, crash reconciliation metadata | Storing raw credentials or silently resuming side effects |
@@ -61,6 +62,7 @@ Keep contracts in `core` initially; split a contracts package only if packaging 
 - Keep orchestration behind the run controller so a later workflow runtime can reuse tool dispatch, approvals, budgets, and events. Evaluate LangGraph behind that boundary; expose portable workflow definitions rather than framework objects.
 - Start with file discovery and lexical search. Add syntax-aware or semantic retrieval in Phase 07 based on measured failures.
 - Inject filesystem/process adapters. A default local bundle may simplify construction, but raw environment reads and process exits stay outside core.
+- Keep the AI provider configurable. The host resolves provider/model configuration and credentials, then constructs the matching provider wrapper. Core communicates only through `ProviderAdapter`; selecting Gemini, OpenAI, or a future local provider must not change session, policy, tool, or event contracts.
 - Use asynchronous public APIs. Streaming is available through an event iterator and authoritative completion through a result promise.
 - Persist minimal metadata by default. Durable session content is configurable; index and history directories have explicit retention controls.
 - Treat model output and repository content as untrusted input. Every tool invocation passes schema validation and policy enforcement.
@@ -68,7 +70,7 @@ Keep contracts in `core` initially; split a contracts package only if packaging 
 
 ## End-to-end flow
 
-1. Host resolves configuration and credentials, constructs adapters, and creates an assistant instance.
+1. Host resolves provider/model configuration and credentials, constructs the matching provider wrapper plus other adapters, and creates an assistant instance.
 2. Host opens a workspace and session. Core checks capabilities and policy compatibility.
 3. Host starts a request with context hints and an abort signal.
 4. Core gathers bounded permitted context and asks the provider for a response or tool request.

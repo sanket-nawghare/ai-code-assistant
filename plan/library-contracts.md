@@ -1,6 +1,10 @@
 # Library API and integration contracts
 
-These are proposed contracts to finalize in Phase 00. The examples describe behavior; they are not implemented exports.
+Status: accepted design contract for Phase 00. The normative v1 surface,
+lifecycle invariants, event semantics, adapter responsibilities, approval
+binding, structured errors, and ownership/disposal rules are defined in
+[SDK contract v1](../docs/contracts/sdk-v1.md). The examples below remain a
+readable overview and do not override the normative contract.
 
 ## Consumer lifecycle
 
@@ -47,6 +51,21 @@ Production examples must demonstrate cleanup in `finally`, cancellation of pendi
 | `RunResult` | Terminal status, summary, references, changes, command receipts, usage, warnings, structured error if any |
 
 The provider cannot access adapters directly. The core dispatcher is the only path from a model tool request to workspace or process operations.
+
+## Provider configuration and wrappers
+
+The active AI provider is runtime configuration, not a core dependency. A host
+or composition package selects a provider and model, obtains credentials from
+its secret source, and constructs the corresponding wrapper implementing
+`ProviderAdapter`. Each wrapper owns its vendor SDK or HTTP protocol and maps
+normalized SDK requests/events to and from that provider's native API.
+
+Core never switches on vendor names and never receives vendor request, response,
+error, usage, or credential types. Adding or changing a provider wrapper must
+not change session lifecycle, tool authorization, approval, or public event
+contracts. All wrappers must pass the same provider conformance suite and report
+capabilities so unsupported behavior fails during session setup rather than
+mid-run.
 
 ## Run state and events
 
