@@ -1,6 +1,6 @@
 # AI Code Assistant — implementation plan
 
-Status: planning; implementation has not started.  
+Status: Phase 00 in progress; subphase 00.A pending review.
 Updated: 2026-11-16
 
 ## Product direction

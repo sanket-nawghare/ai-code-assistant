@@ -8,7 +8,7 @@ For each phase, assign an owner, estimate after its entry conditions are met, an
 
 | Phase | Status | Owner | Exit evidence |
 | --- | --- | --- | --- |
-| 00 | In progress | Unassigned | 00.A evidence pending review |
+| 00 | In progress | Unassigned | 00.A complete on its subphase branch; pending review |
 | 01 | Not started | Unassigned | Pending |
 | 02 | Not started | Unassigned | Pending |
 | 03 | Not started | Unassigned | Pending |
