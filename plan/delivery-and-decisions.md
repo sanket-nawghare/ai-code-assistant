@@ -45,9 +45,9 @@ Keep changes small: contracts and deterministic tests, implementation, then host
 | D08 | Distribution and license | Accepted intent: internal fixed-version `0.x` packages first; explicit ESM exports; Apache-2.0 for reviewed public release | P00 intent, P05 final; [ADR 0005](../docs/decisions/0005-packaging-versioning-and-distribution.md) |
 | D09 | Telemetry and retention | Proposed: no content telemetry by default; configurable local retention | P00 |
 | D10 | Additional providers, indexing, hosting | Deferred until measured demand and a completed MVP | P07/P08; [ADR 0002](../docs/decisions/0002-mvp-product-boundary.md) |
-| D11 | Feedback and user preferences | Planned: explicit memory first, scoped feedback inference, editable provenance; model training deferred | P00 boundaries; P09 behavior |
-| D12 | Orchestration framework | LangGraph is a candidate; keep a runtime boundary and verify its fit against SDK contracts before adoption | P00 boundary; P10.B spike |
-| D13 | Skill graph and visual editor | Planned: portable typed workflows; headless execution first; evaluate React Flow or an equivalent canvas | P07.C contracts; P10 implementation |
+| D11 | Feedback and user preferences | Boundary accepted: stable immutable targets, explicit memory first, scoped provenance, inspect/edit/forget; behavior deferred | P00 boundary; P09 behavior; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
+| D12 | Orchestration framework | Boundary accepted: native replaceable driver first; LangGraph remains a Phase 10.B candidate behind contract tests | P00 boundary; P10.B spike; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
+| D13 | Skill graph and visual editor | Boundary accepted: portable typed definitions, headless execution, presentation metadata separate from runtime | P07.C contracts; P10 implementation; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
 
 Record accepted decisions in `docs/decisions/` during implementation, with context, options, decision, tradeoffs, and review trigger. Check current official documentation when selecting actual dependency versions, model features, or publishing integrations; this roadmap does not assert current vendor capabilities or prices.
 

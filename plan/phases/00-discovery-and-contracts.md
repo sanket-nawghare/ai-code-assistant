@@ -17,7 +17,7 @@ Deliverables: decision records, SDK contract draft, fixture inventory, threat mo
 - [ ] **P00.B.2:** Spike one model provider's streaming, tool requests, cancellation, errors, usage reporting, and context limits. Use synthetic input and an explicit cost ceiling. OpenAI Responses spike and offline checks are ready; credentialed streaming/tool/usage/cancellation evidence is pending. See [Decision 0004](../../docs/decisions/0004-first-model-provider.md) and the [spike](../../spikes/openai-responses/README.md).
 - [x] **P00.B.3:** Finalize [library contracts](../library-contracts.md): lifecycle, events, adapters, public types, approvals, structured errors, and ownership/disposal rules. See the normative [SDK contract v1](../../docs/contracts/sdk-v1.md).
 - [x] **P00.B.4:** Define package export and versioning strategy. Decide whether the first distribution is private/internal or public and select a license before release. See [Decision 0005](../../docs/decisions/0005-packaging-versioning-and-distribution.md).
-- [ ] **P00.B.5:** Document the future preference, skill, and workflow boundaries; reserve stable feedback target IDs and a replaceable orchestration interface. Record LangGraph as a candidate for a later runtime spike without making the canvas or personalization a prerequisite for MVP.
+- [x] **P00.B.5:** Document the future preference, skill, and workflow boundaries; reserve stable feedback target IDs and a replaceable orchestration interface. Record LangGraph as a candidate for a later runtime spike without making the canvas or personalization a prerequisite for MVP. See [Decision 0006](../../docs/decisions/0006-future-extension-boundaries.md).
 
 ## 00.C — Establish security and delivery gates
 
