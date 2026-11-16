@@ -1,6 +1,6 @@
 # AI Code Assistant — implementation plan
 
-Status: Phase 00 in review; subphase 00.C complete and awaiting review.
+Status: Phase 00 complete and reviewed; Phase 01 is ready to start.
 Updated: 2026-11-16
 
 ## Product direction
