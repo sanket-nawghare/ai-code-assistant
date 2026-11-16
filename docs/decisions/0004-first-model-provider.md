@@ -1,6 +1,6 @@
 # Decision 0004 — First model provider
 
-- Status: Provisionally accepted; credentialed spike pending
+- Status: Accepted
 - Date: 2026-11-16
 - Decision ID: D03
 - Task: P00.B.2
@@ -12,71 +12,99 @@ requests, cancellation, structured errors, usage evidence, explicit storage
 behavior, and sufficient coding context. Provider-specific types and lifecycle
 events must remain behind the adapter boundary.
 
-## Provisional decision
+The initial OpenAI Responses candidate passed offline contract checks, but the
+credentialed account had no API credits. Google AI Studio provides a free tier
+that is sufficient for the synthetic Phase 00 validation. Free-tier submissions
+may be used to improve Google's products, so it is not approved for private
+repository content.
 
-Use OpenAI through the Responses API as the first production provider. Start
-provider evaluation with `gpt-6.1-sol`, standard service tier, low reasoning for
-the bounded Phase 00 spike, `store: false`, strict function schemas, and explicit
-input/output limits. The model is selected for complex coding work at lower cost
-than the flagship tier; release evaluations may revise the default reasoning
-effort or model through configuration without changing public SDK contracts.
+## Decision
 
-Current official documentation reports that `gpt-6.1-sol` supports Responses,
-streaming, function calling, structured output, and prompt caching, with a
-1,050,000-token context window, 922,000 maximum input, and 128,000 maximum
-output. The SDK must still enforce substantially smaller per-run budgets. Model
-capacity is not permission to send an entire repository.
+Use the Google Gemini Interactions API as the first production provider
+adapter. Pin the initial evaluated model to `gemini-3.5-flash`, with low
+thinking, `store: false`, explicit input/output budgets, and the provider model
+kept configurable behind the adapter.
 
-## Adapter findings to validate
+`gemini-3.8-flash` remains the preferred evaluation upgrade when capacity is
+stable. During the credentialed spike, both `gemini-3.8-flash` and
+`gemini-3.6-flash` returned transient `UNAVAILABLE` high-demand errors, while
+`gemini-3.5-flash` completed the required checks. Model selection must therefore
+remain configuration rather than part of the public SDK contract.
 
-| Capability | Provider surface | Required adapter behavior |
+The model metadata endpoint reports a 1,048,576-token input limit and a
+65,536-token output limit for `gemini-3.5-flash`. The SDK will enforce much
+smaller local budgets. Model capacity is not permission to send an entire
+repository.
+
+## Validated adapter findings
+
+| Capability | Gemini surface | Required adapter behavior |
 | --- | --- | --- |
-| Streaming | Typed SSE events including lifecycle, text deltas, function-argument deltas, completion, failure, and error | Normalize only public semantic events; tolerate unknown provider events; require one terminal outcome |
-| Tool requests | Strict JSON-schema function tools and function-call items | Accumulate/parse arguments, validate again in core, and never let provider output authorize execution |
-| Cancellation | Abort the HTTP request/stream with an `AbortSignal` | Stop consuming promptly, map local abort to cancellation, and never retry the cancelled request |
-| Errors | HTTP status plus provider error type/code/message and `Retry-After` | Map stable SDK errors, redact sensitive detail, and retry only bounded transient reads/model calls |
-| Usage | Terminal response usage with input, cached input, and output tokens | Emit normalized usage as observed; mark cost estimated unless provider returns authoritative cost |
-| Context | Documented model maxima plus request `max_output_tokens`; disabled truncation fails on overflow | Enforce smaller local budgets before the request and fail rather than silently dropping repository evidence |
-| Retention | Responses support `store`; default API behavior can retain when omitted | Set `store: false` explicitly for MVP requests and disclose provider processing separately from local retention |
+| Streaming | Typed Interactions SSE lifecycle, step, delta, and terminal events | Normalize only public semantic events; tolerate unknown provider events; require one terminal outcome |
+| Tool requests | Function declarations plus streamed `arguments_delta` events | Accumulate and parse arguments, validate again in core, and never let provider output authorize execution |
+| Cancellation | Abort the HTTP request/stream with an `AbortSignal` | Stop consuming promptly, normalize cancellation by signal state, and never retry the cancelled request |
+| Errors | HTTP status, provider status/message, and `Retry-After` | Map stable SDK errors, redact sensitive detail, and retry only bounded transient reads/model calls |
+| Usage | Terminal interaction usage with input, output, thought, cached, and total tokens | Emit normalized usage as observed; mark cost estimated unless the provider returns authoritative cost |
+| Context | Model metadata limits plus request `max_output_tokens` | Enforce smaller local budgets before the request and fail rather than silently dropping repository evidence |
+| Retention | Interactions store by default unless disabled | Set `store: false` explicitly for MVP requests and disclose provider processing separately from local retention |
 
-## Spike and cost ceiling
+## Credentialed spike evidence
 
-The disposable spike is in `spikes/openai-responses/`. It uses only synthetic
-input, caps two credentialed requests at 768 total output tokens, and refuses to
-run above a USD 0.02 worst-case ceiling using the documented standard rates of
-USD 2 per million input tokens, USD 0.10 per million cached input tokens, and
-USD 10 per million output tokens. Pricing is dated evidence, not a library
-constant; production reporting must accept configured/current pricing or report
-tokens without inventing cost.
+The disposable spike is in `spikes/gemini-interactions/`. It uses only
+synthetic input, caps two credentialed requests at 768 total output tokens, and
+refuses to run above a USD 0.02 worst-case ceiling. The ceiling uses the higher
+published Gemini Flash standard paid-tier rates of USD 0.75 per million input
+tokens and USD 3.75 per million output/thought tokens even though the validated
+account used the free tier.
 
-Offline tests cover SSE fragmentation, strict request construction, fail-closed
-budgeting, usage-cost arithmetic, and error normalization. A live invalid-key
-request covers the authentication failure shape. The decision becomes accepted
-only after a project-scoped credential verifies tool streaming, terminal usage,
-and abort cancellation within the ceiling.
+On 2026-11-16 the credentialed run verified:
+
+- typed lifecycle, step, function-argument, and terminal SSE events;
+- an `inspect_repository` call with `{"path":"src/synthetic.ts"}`;
+- terminal usage of 67 input, 20 output, and 35 thought tokens, with an
+  estimated paid-tier cost of USD 0.0002565;
+- HTTP cancellation through an abort deadline;
+- normalized invalid-key authentication behavior;
+- `store: false`, a USD 0.00334425 worst-case paid-tier estimate, and the
+  USD 0.02 enforced ceiling.
+
+Five deterministic offline tests also cover request bounds, fail-closed
+budgeting, fragmented SSE parsing, error normalization, and usage-cost
+arithmetic.
+
+## Privacy and deployment constraint
+
+The free tier may use submitted content to improve Google's products. It is
+approved only for synthetic fixtures and non-sensitive experiments. Before any
+real repository content is sent, the host must use a paid Gemini project where
+content is not used for product improvement, or a separately reviewed local
+provider. The provider adapter must surface this deployment requirement in
+configuration and documentation.
 
 ## Rejected or deferred alternatives
 
-- Chat Completions is not the first integration because current tool calling for
-  this model requires Responses and Responses provides typed stream events.
-- Hosted tools are out of scope for the MVP provider adapter. Repository and
-  command tools remain local, injected, and policy-controlled.
+- OpenAI Responses remains a viable future adapter, but the available account
+  could not complete a credentialed run because its credit balance was
+  exhausted.
+- Self-hosted Ollama or vLLM remains an option for private/offline use after a
+  separate hardware, tool-calling, and packaging evaluation.
+- Hosted provider tools are out of scope for the MVP. Repository and command
+  tools remain local, injected, and policy-controlled.
 - Provider-managed conversation storage is not required. The host/core owns
-  session policy; provider requests are stateless unless a later reviewed
-  feature explicitly changes that choice.
-- Additional providers wait for measured demand after the MVP.
+  session policy; requests set `store: false` unless a later reviewed feature
+  explicitly changes that choice.
 
 ## Review triggers
 
-Revisit if the credentialed spike fails, model availability or pricing changes
-materially, `store: false` cannot meet the selected retention posture, tool-call
-quality misses evaluation gates, or another provider is required by a consumer.
+Revisit if model availability or pricing changes materially, `store: false`
+cannot meet the selected retention posture, tool-call quality misses evaluation
+gates, private-code deployment cannot use a paid or local configuration, or
+another provider is required by a consumer.
 
 ## Sources checked on 2026-11-16
 
-- [GPT-6.1 Sol model](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
-- [Model selection](https://developers.openai.com/api/docs/guides/model-selection)
-- [Streaming Responses](https://developers.openai.com/api/docs/guides/streaming-responses)
-- [Function calling](https://developers.openai.com/api/docs/guides/function-calling#streaming)
-- [Error codes](https://developers.openai.com/api/docs/guides/error-codes)
-- [Responses API reference](https://developers.openai.com/api/reference/resources/responses)
+- [Gemini Interactions API](https://ai.google.dev/api/interactions-api-v1)
+- [Streaming interactions](https://ai.google.dev/gemini-api/docs/streaming)
+- [Gemini thinking controls](https://ai.google.dev/gemini-api/docs/thinking)
+- [Gemini models](https://aistudio.google.com/docs/models)
+- [Gemini pricing and data-use tiers](https://aistudio.google.com/docs/pricing)
