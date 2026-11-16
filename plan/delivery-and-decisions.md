@@ -8,8 +8,8 @@ For each phase, assign an owner, estimate after its entry conditions are met, an
 
 | Phase | Status | Owner | Exit evidence |
 | --- | --- | --- | --- |
-| 00 | In progress | Unassigned | 00.A reviewed; 00.B complete and awaiting review |
-| 01 | Not started | Unassigned | Pending |
+| 00 | In review | Primary developer | 00.A and 00.B reviewed; 00.C complete and awaiting review |
+| 01 | Ready after Phase 00 review | Primary developer | [24.5 focused-day backlog with 20% allowance](./phase-01-issue-backlog.md) |
 | 02 | Not started | Unassigned | Pending |
 | 03 | Not started | Unassigned | Pending |
 | 04 | Not started | Unassigned | Pending |

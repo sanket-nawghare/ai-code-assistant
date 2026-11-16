@@ -3,6 +3,7 @@
 Outcome: a reusable engine that runs through a public API, with the CLI as one consumer.  
 Dependencies: Phase 00 exit gate.  
 Deliverables: repository tooling, core SDK, fake and real provider adapters, example consumer, minimal CLI.
+Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../phase-01-issue-backlog.md).
 
 ## 01.A — Bootstrap packages and checks
 
@@ -26,6 +27,7 @@ Deliverables: repository tooling, core SDK, fake and real provider adapters, exa
 - [ ] **P01.C.3:** Build a minimal CLI with configuration loading, provider credential injection, event rendering, and interrupt handling. Define machine-readable output and stable exit statuses.
 - [ ] **P01.C.4:** Build `examples/embedded-host` against public exports only. Drive it without stdin/stdout and use asynchronous simulated approvals.
 - [ ] **P01.C.5:** Write lifecycle/API documentation and test error, cancellation, disposal, slow consumer, and host disconnect behavior.
+- [ ] **P01.C.6:** Run the accepted baseline protocol and freeze initial latency, memory, usage, and cost budgets before Phase 02.
 
 ## Verification and exit gate
 
