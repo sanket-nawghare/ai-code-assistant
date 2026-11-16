@@ -23,13 +23,20 @@ The user and configured host policy establish intent. Model output, repository f
 
 The library starts in read-only mode unless the host deliberately supplies another policy. MVP has no unattended execution mode. Denial is not a reason to seek an equivalent action through another tool.
 
+Policy is captured when a run starts. Expanding authority requires a new run;
+an active run may only be cancelled or further restricted. The normative MVP
+workspace, exclusion, disclosure, credential, telemetry, and retention defaults
+are recorded in [Decision 0007](../docs/decisions/0007-workspace-access-and-default-security-policy.md).
+
 ## Repository access
 
 - Restrict access to a declared canonical workspace root. Define handling for nested repositories, submodules, symlinks, generated files, binaries, and very large files.
 - Observe ignore rules by default and allow explicit exclusions that remain authoritative even when a model requests a file.
+- Apply exclusion precedence in this order: hard security exclusions, host explicit exclusions, repository ignore rules, then size/type eligibility. Ordinary includes cannot override a higher-priority exclusion.
 - Protect version-control metadata and assistant state directories from model-generated edits.
 - Secret detection is defense in depth, not a complete guarantee. Allow users to inspect selected context and configure exclusions before cloud requests.
 - Make provider disclosure visible in host setup: selected source text and prompts may leave the machine. Do not describe cloud-backed operation as offline.
+- Require acknowledgement before the first cloud run for a workspace and again when provider or data-use tier changes. Unknown tiers fail closed for repository content; the Gemini free tier is limited to synthetic/non-sensitive fixtures.
 
 ## Commands and isolation
 

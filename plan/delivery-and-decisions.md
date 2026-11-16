@@ -43,7 +43,7 @@ Keep changes small: contracts and deterministic tests, implementation, then host
 | D06 | Execution isolation | Open; select an enforceable adapter and define unsupported behavior | P00 design, P04 implementation |
 | D07 | Persistence | Proposed: ephemeral library default, optional versioned local store; choose format after recovery requirements | P01 |
 | D08 | Distribution and license | Accepted intent: internal fixed-version `0.x` packages first; explicit ESM exports; Apache-2.0 for reviewed public release | P00 intent, P05 final; [ADR 0005](../docs/decisions/0005-packaging-versioning-and-distribution.md) |
-| D09 | Telemetry and retention | Proposed: no content telemetry by default; configurable local retention | P00 |
+| D09 | Security defaults, telemetry, and retention | Accepted: canonical workspace boundary, layered exclusions, disclosed provider tier, read-only/ephemeral defaults, telemetry off | P00; [ADR 0007](../docs/decisions/0007-workspace-access-and-default-security-policy.md) |
 | D10 | Additional providers, indexing, hosting | Deferred until measured demand and a completed MVP | P07/P08; [ADR 0002](../docs/decisions/0002-mvp-product-boundary.md) |
 | D11 | Feedback and user preferences | Boundary accepted: stable immutable targets, explicit memory first, scoped provenance, inspect/edit/forget; behavior deferred | P00 boundary; P09 behavior; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
 | D12 | Orchestration framework | Boundary accepted: native replaceable driver first; LangGraph remains a Phase 10.B candidate behind contract tests | P00 boundary; P10.B spike; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
