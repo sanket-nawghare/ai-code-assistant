@@ -1,0 +1,35 @@
+# Phase 00 — Discovery and contracts
+
+Outcome: an agreed, testable scope and library design before feature implementation.  
+Dependencies: none.  
+Deliverables: decision records, SDK contract draft, fixture inventory, threat model, implementation backlog.
+
+## 00.A — Confirm the first supported workflow
+
+- [ ] **P00.A.1:** Turn the [product scenarios](../product-scope.md) into acceptance cases with inputs, expected evidence, and failure behavior.
+- [ ] **P00.A.2:** Choose initial repository languages, size range, operating systems, and expected developer environment. Record unsupported cases explicitly.
+- [ ] **P00.A.3:** Confirm the MVP boundary: SDK plus CLI, one provider, repository Q&A, reviewed edits, controlled validation. Keep editor UI and hosted features in later phases.
+- [ ] **P00.A.4:** Establish fixture repositories and the initial evaluation task set, including held-out tasks and adversarial cases.
+
+## 00.B — Validate technology and API choices
+
+- [ ] **P00.B.1:** Compare runtime/package constraints for a TypeScript SDK, CLI, and future VS Code host using current official documentation. Select tooling and pin the initial supported runtime.
+- [ ] **P00.B.2:** Spike one model provider's streaming, tool requests, cancellation, errors, usage reporting, and context limits. Use synthetic input and an explicit cost ceiling.
+- [ ] **P00.B.3:** Finalize [library contracts](../library-contracts.md): lifecycle, events, adapters, public types, approvals, structured errors, and ownership/disposal rules.
+- [ ] **P00.B.4:** Define package export and versioning strategy. Decide whether the first distribution is private/internal or public and select a license before release.
+
+## 00.C — Establish security and delivery gates
+
+- [ ] **P00.C.1:** Review [security requirements](../security-and-privacy.md); define workspace access, exclusions, cloud disclosure, and default policy.
+- [ ] **P00.C.2:** Choose the initial command isolation approach and supported guarantees. Specify fail-closed behavior for unsupported restrictions.
+- [ ] **P00.C.3:** Finalize measurable quality thresholds and define how performance/cost budgets will be established after the foundation spike.
+- [ ] **P00.C.4:** Break the next phase into reviewable issues, assign owners, and estimate from the selected stack and available capacity.
+
+## Exit gate
+
+- D02–D06 and initial D08–D09 decisions are recorded, or a documented blocker prevents dependent implementation.
+- An example consumer API can represent CLI and editor-like workflows without importing host types.
+- Acceptance cases, evaluation fixtures, and safety gates have expected outcomes.
+- The team can identify the next concrete implementation issue without inventing missing product requirements.
+
+No production feature is required to finish this phase. Any spikes are disposable unless reviewed against the agreed contracts.

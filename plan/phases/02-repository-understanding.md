@@ -1,0 +1,35 @@
+# Phase 02 — Repository understanding and read-only Q&A
+
+Outcome: the library answers repository questions using selected local evidence.  
+Dependencies: Phase 01; workspace access policy and target fixtures agreed.  
+Deliverables: workspace adapter, read/search tools, context assembly, grounded answers, read-only CLI workflow.
+
+## 02.A — Implement bounded workspace access
+
+- [ ] **P02.A.1:** Create the local workspace adapter with canonical root binding, relative resource references, file versions, and capability reporting.
+- [ ] **P02.A.2:** Implement file listing, lexical search, and bounded line-range reads. Define stable behavior for ignored, binary, oversized, missing, or unreadable files.
+- [ ] **P02.A.3:** Enforce explicit exclusions, default sensitive-file protection, root containment, and symlink policy at access time.
+- [ ] **P02.A.4:** Capture dirty-worktree and untracked-file state when Git is present; retain useful read-only behavior for non-Git folders.
+
+## 02.B — Select and explain context
+
+- [ ] **P02.B.1:** Build query-driven context selection: discovery → search candidates → targeted reads → deduplication → bounded prompt assembly.
+- [ ] **P02.B.2:** Accept host context hints and versioned snapshots without editor-specific types. Treat snapshots as untrusted and disclose their origin.
+- [ ] **P02.B.3:** Budget tokens/bytes before provider requests and handle over-budget or missing context explicitly.
+- [ ] **P02.B.4:** Track provenance for selected snippets and produce file/range references. Revalidate or label stale references when the workspace changes.
+- [ ] **P02.B.5:** Implement the bounded model/tool loop with schema validation and read-only tool capability checks. Prevent repeated unproductive tool calls.
+
+## 02.C — Complete the read-only user workflow
+
+- [ ] **P02.C.1:** Add CLI repository selection, question input, streaming output, source references, cancellation, and clear missing-credential errors.
+- [ ] **P02.C.2:** Surface selected-context metadata and provider disclosure through SDK events so hosts can offer inspection.
+- [ ] **P02.C.3:** Add configurable local session persistence if needed, with schema versioning, deletion, redaction, and no credential serialization.
+- [ ] **P02.C.4:** Evaluate explanation/navigation tasks and inspect poor retrieval cases before adjusting ranking or prompts.
+
+## Verification and exit gate
+
+- At least 7 of 8 initial Q&A tasks meet the agreed grounding rubric, subject to finalized Phase 00 targets.
+- Both hosts can ask questions and cancel; no write or execution capability is reachable in read-only mode.
+- Excluded files, path traversal, and symlink escapes are blocked in tests; outbound payload assertions contain no seeded secrets.
+- Large and unsupported files produce bounded, understandable outcomes rather than memory exhaustion.
+- Publish an internal read-only alpha with documented limitations and evaluation results.

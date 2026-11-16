@@ -1,0 +1,37 @@
+# Phase 05 — SDK and CLI release hardening
+
+Outcome: an installable, documented, measured MVP suitable for initial users and integrators.  
+Dependencies: Phase 04 feature-complete candidate.  
+Deliverables: packaged SDK/CLI, examples, compatibility policy, release evidence, troubleshooting guides.
+
+## 05.A — Reliability and compatibility
+
+- [ ] **P05.A.1:** Run the full deterministic, adversarial, host-parity, and live evaluation suites. Resolve safety gate failures before release.
+- [ ] **P05.A.2:** Exercise rate limits, provider disconnects, malformed model calls, store corruption, interrupted writes, and orphaned-session reconciliation.
+- [ ] **P05.A.3:** Test supported OS/runtime combinations and document omissions. Validate path handling, process cancellation, and packaging on each advertised target.
+- [ ] **P05.A.4:** Measure the agreed latency, memory, context, and usage budgets; address significant regressions using evidence.
+- [ ] **P05.A.5:** Review telemetry, data retention/deletion, redaction, credential handling, and dependency/license compatibility.
+
+## 05.B — Publishable SDK and host examples
+
+- [ ] **P05.B.1:** Define package exports, type declarations, semantic versioning/deprecation policy, and session-schema compatibility/migrations.
+- [ ] **P05.B.2:** Build distributable artifacts and install them into a clean example project without workspace-only dependency assumptions.
+- [ ] **P05.B.3:** Document construction, session lifecycle, events, approvals, cancellation, error handling, custom adapters, and disposal with executable examples.
+- [ ] **P05.B.4:** Provide a minimal embedded host example and an editor-like adapter example that show versioned snapshots and asynchronous approvals.
+- [ ] **P05.B.5:** Document the CLI's commands, configuration precedence, credentials, policy modes, machine-readable output, exit codes, and local data locations.
+
+## 05.C — Release and feedback
+
+- [ ] **P05.C.1:** Prepare a changelog, known limitations, supported workflow guide, disclosure/retention documentation, and troubleshooting steps.
+- [ ] **P05.C.2:** Freeze an evaluation report with fixture revisions, model settings, sample counts, failed cases, and release gate outcomes.
+- [ ] **P05.C.3:** Run a pilot installation and end-to-end workflow with initial users; turn reproducible problems into prioritized issues.
+- [ ] **P05.C.4:** Complete the agreed release review and publish to the chosen internal/public channel according to repository release permissions.
+- [ ] **P05.C.5:** Define patch-release triage and rollback instructions. Keep previous package artifacts and account for session schema compatibility before downgrading.
+
+## Exit gate
+
+- All [MVP completion criteria](../README.md#mvp-completion-criteria) and required [quality gates](../quality-and-evaluation.md) pass.
+- A clean consumer can install and use the library without the CLI, and the packaged CLI completes the full approved workflow.
+- SDK usage does not require application-specific global state or terminal interaction.
+- Release artifacts, documentation, evaluation evidence, and known limitations are available in the agreed channel.
+- Phase 06 can begin against a stable public API rather than internal imports.

@@ -1,0 +1,35 @@
+# Phase 03 — Reviewed editing and recovery
+
+Outcome: the assistant proposes and safely applies a bounded, approved change set.  
+Dependencies: Phase 02 and working approval contracts.  
+Deliverables: patch proposals, review events, guarded application, recovery receipts, editing CLI workflow.
+
+## 03.A — Represent and preview changes
+
+- [ ] **P03.A.1:** Define structured create/update/delete operations with base versions, affected paths, rationale, display diff, and immutable digest.
+- [ ] **P03.A.2:** Convert model proposals into validated operations; reject malformed edits, protected paths, unsupported encodings, and binaries.
+- [ ] **P03.A.3:** Generate reviewable diffs from actual base content and proposed content, preserving line endings and unrelated text.
+- [ ] **P03.A.4:** Emit `patch.proposed` and approval requests without writing files. Support preview in CLI and editor-like test hosts.
+
+## 03.B — Apply with conflict checks
+
+- [ ] **P03.B.1:** Bind approval to proposal digest, run, workspace, path set, and base versions; implement approve-once and deny behavior.
+- [ ] **P03.B.2:** Preflight all operations, check write policy and current content, and acquire the workspace write guard before mutation.
+- [ ] **P03.B.3:** Stage writes safely where supported, journal multi-file progress, and produce exact application receipts. Do not claim cross-file atomicity.
+- [ ] **P03.B.4:** Preserve dirty and untracked user files; reject stale bases and conflicting create/delete operations with actionable error details.
+- [ ] **P03.B.5:** Prevent approval replay and duplicate application even if the host resends a response or the process restarts.
+
+## 03.C — Recover and report
+
+- [ ] **P03.C.1:** Implement interruption reconciliation and change-specific recovery references. Avoid whole-repository resets.
+- [ ] **P03.C.2:** Before reverting applied content, compare expected post-apply versions; stop if newer user changes would be overwritten. Require appropriate approval for recovery writes.
+- [ ] **P03.C.3:** Explain proposed versus applied versus unvalidated work in the final result. Execution-based validation belongs to Phase 04.
+- [ ] **P03.C.4:** Add CLI preview, approval/denial, conflict presentation, and explicit recovery workflow. Noninteractive mode fails or returns a pending/denied result without default approval.
+
+## Verification and exit gate
+
+- Approved changes match the reviewed proposal; denied, expired, replayed, and stale proposals produce no unauthorized writes.
+- Tests cover mixed line endings, create/update/delete, concurrent edits, symlink changes, partial failures, and recovery conflicts.
+- An editor-like adapter exercises versioned unsaved snapshots without depending on VS Code.
+- Relevant bounded edit fixtures produce correct proposed/applied diffs; full behavioral validation is completed in Phase 04.
+- Ship an editing alpha with a clear record of which operations are supported.

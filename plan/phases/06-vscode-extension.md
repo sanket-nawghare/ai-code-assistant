@@ -1,0 +1,36 @@
+# Phase 06 — VS Code extension host
+
+Outcome: a VS Code interface that reuses the released library's workflows.  
+Dependencies: Phase 05 public SDK; runtime compatibility checked in Phase 00.  
+Deliverables: extension package, editor workspace adapter, native review/approval flow, editor integration tests.
+
+## 06.A — Build the host shell
+
+- [ ] **P06.A.1:** Create the extension package using the chosen supported VS Code API/runtime baseline and public SDK imports.
+- [ ] **P06.A.2:** Wire activation, disposal, workspace selection, commands, settings, and host-managed credential access.
+- [ ] **P06.A.3:** Present streamed messages, tool progress, references, cancellation, and terminal results in an appropriate editor view.
+- [ ] **P06.A.4:** Respect workspace trust. Declare supported local, remote, virtual, and multi-root cases; disable unsupported capabilities explicitly.
+
+## 06.B — Integrate editor context and edits
+
+- [ ] **P06.B.1:** Translate active document, selected ranges, diagnostics, and open-buffer snapshots into SDK context hints.
+- [ ] **P06.B.2:** Implement a workspace adapter that reads current unsaved buffers and returns editor document versions.
+- [ ] **P06.B.3:** Render proposed changes in native diff views and apply approved operations through supported editor edit APIs with version checks.
+- [ ] **P06.B.4:** Handle dirty buffers, externally modified files, document closes, renames, and multi-file partial failures without silently overwriting content.
+- [ ] **P06.B.5:** Route command approvals and output through the established executor contract. Define whether validation uses saved files or a materialized snapshot; never claim disk tests validate unsaved buffers automatically.
+
+## 06.C — Validate and distribute
+
+- [ ] **P06.C.1:** Run common SDK acceptance scenarios through the extension, including deny, cancel, provider failure, stale buffer, and extension reload.
+- [ ] **P06.C.2:** Test extension activation, responsiveness, cleanup, keyboard access, readable statuses, and restricted-workspace behavior.
+- [ ] **P06.C.3:** Package and install the extension in a clean editor profile; document credentials, data flow, supported environments, and limitations.
+- [ ] **P06.C.4:** Release an editor beta through the agreed channel and collect workflow-specific feedback before expanding editor features.
+
+## Exit gate
+
+- The extension uses public library contracts and contains no duplicated model orchestration or approval policy.
+- Editor and CLI hosts share the same acceptance semantics; editor-specific differences are explicit and tested.
+- Unsaved document handling and command validation behavior are truthful and safe.
+- The extension can be unloaded or cancelled without leaving active runs or tracked command processes.
+
+Inline completion, code lenses, and advanced refactoring UI are separate follow-up proposals, not requirements for this phase.

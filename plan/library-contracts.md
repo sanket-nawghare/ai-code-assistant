@@ -1,0 +1,91 @@
+# Library API and integration contracts
+
+These are proposed contracts to finalize in Phase 00. The examples describe behavior; they are not implemented exports.
+
+## Consumer lifecycle
+
+```ts
+const assistant = createAssistant({
+  provider,
+  workspace,
+  executor,       // Optional: no command capability when absent
+  store,          // Optional: ephemeral sessions when absent
+  policy,
+  telemetry,      // Optional; content-free by default
+});
+
+const session = await assistant.createSession({ workspaceId });
+const run = session.start({ input, contextHints, signal });
+
+for await (const event of run.events) {
+  host.render(event);
+  if (event.type === "approval.requested") {
+    const decision = await host.requestApproval(event.request);
+    await run.respondToApproval(event.request.id, decision);
+  }
+}
+
+const result = await run.result;
+await session.close();
+await assistant.dispose();
+```
+
+Production examples must demonstrate cleanup in `finally`, cancellation of pending UI prompts, and handling rejected construction/session calls. Run failure uses a structured terminal result; malformed API calls may reject with documented SDK errors.
+
+## Required public types
+
+| Contract | Required fields or behavior |
+| --- | --- |
+| `AssistantOptions` | Adapters, policy, resource limits, optional store and telemetry; validated on construction |
+| `Session` | ID, workspace binding, `start`, history access subject to retention, `close` |
+| `RunHandle` | ID, event iterator, terminal result promise, `cancel`, `respondToApproval` |
+| `ContextHint` | Resource, optional line range, snapshot version, origin such as selection or diagnostic |
+| `WorkspaceAdapter` | Discover, search, read, obtain versions, prepare/apply/recover a change set; capability report |
+| `ProviderAdapter` | Normalized messages, streaming response, tool requests, cancellation, capability and usage reports |
+| `ExecutorAdapter` | Prepare an execution preview, execute an approved specification, cancel, report isolation guarantees |
+| `SessionStore` | Versioned append/read, retention/delete, crash recovery state; no credentials |
+| `RunResult` | Terminal status, summary, references, changes, command receipts, usage, warnings, structured error if any |
+
+The provider cannot access adapters directly. The core dispatcher is the only path from a model tool request to workspace or process operations.
+
+## Run state and events
+
+Proposed states: `created → running ↔ awaiting_approval → completed | failed | cancelled`. An approval timeout yields a documented failure or denial result; it must not approve by default. Terminal transitions occur exactly once. Closing an instance cancels active runs and releases adapter resources according to documented ownership rules.
+
+Every event includes `schemaVersion`, `sessionId`, `runId`, monotonically increasing `sequence`, `timestamp`, and a typed payload. Minimum event families:
+
+- `run.started`, `run.completed`, `run.failed`, `run.cancelled`.
+- `message.delta`, `message.completed` for user-facing assistant output; do not expose hidden reasoning.
+- `context.selected` with paths, ranges, and budget metadata, excluding raw content by default.
+- `tool.started`, `tool.completed`, `tool.failed` with safe summaries and evidence references.
+- `patch.proposed`, `patch.applied`, `patch.conflicted`, `patch.recovery_required`.
+- `approval.requested`, `approval.resolved`, `approval.expired`.
+- `command.output` with bounded/redacted chunks and `usage.updated`.
+
+Define queue limits and slow-consumer behavior. Coalesce display deltas or spool bounded output where appropriate; never silently discard approvals or terminal events. If the host stops consuming events, cancellation/disposal must still work. Document whether only one iterator consumer is supported; MVP should support one.
+
+## Approval contract
+
+An approval request includes operation ID, run ID, kind, immutable payload digest, affected paths or executable/arguments, working directory, relevant content versions, environment key names, risk explanation, and expiry. The initial choices are approve once or deny. Broad persistent approvals are deferred.
+
+- A decision authorizes only its exact payload and active run.
+- Duplicate decisions are idempotently acknowledged or rejected using documented codes; they never duplicate execution.
+- Changed content or commands require a new request. Expired, cross-session, replayed, and unknown approvals fail closed.
+- The host may deny an action even if core policy would allow it. It cannot approve an action prohibited by core policy.
+- Cancellation or host disconnect revokes pending approvals and terminates active execution as supported.
+
+## Patch and execution receipts
+
+`ChangeSet` contains proposal ID, workspace ID, base versions/hashes, create/update/delete operations, display diff, rationale, and digest. Start with text files; explicitly reject binary and unsupported encoding operations. Preserve line endings and unrelated content.
+
+`ApplyReceipt` records exactly which files changed, before/after versions, recovery references, and partial-failure state. Multi-file filesystem changes are not inherently atomic: preflight all files, journal progress, and reconcile failures. Recovery must never overwrite new user changes without a fresh conflict check.
+
+`CommandSpec` contains executable, argument array, cwd, explicit environment overlay, timeout, output limits, and requested network/filesystem capabilities. Avoid implicit shell interpretation. `ExecutionReceipt` records exit code or signal, elapsed time, truncated-output indicators, and cancellation/isolation state. Environment values and secrets are not included in event payloads.
+
+## Errors, budgets, and compatibility
+
+Stable error codes should distinguish invalid configuration, unsupported capability, provider authentication/rate limit/timeout, context limit, policy denial, stale proposal, workspace conflict, command timeout, cancellation, and store corruption. Include retryability and user-action guidance without exposing secrets.
+
+Set per-run ceilings for model calls, tool calls, tokens, elapsed time, bytes read, output bytes, and repair attempts. Retry transient model requests only within a bounded retry policy. Never replay writes or commands merely because transport failed.
+
+Publish a versioned public entry point; prevent hosts from importing package internals. Document compatibility, deprecation, and session schema migration policies. Use provider and host contract suites to verify adapters against the same behavior.

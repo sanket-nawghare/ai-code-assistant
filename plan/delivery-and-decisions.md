@@ -1,0 +1,65 @@
+# Delivery process, decisions, and risks
+
+## Work item convention
+
+Task IDs use `P<phase>.<subphase>.<item>`. Each implementation issue should include the outcome, inputs/dependencies, affected package, acceptance checks, and evidence. Split a task further if it cannot be reviewed independently; avoid a single issue for an entire phase.
+
+For each phase, assign an owner, estimate after its entry conditions are met, and record its status here. Suggested states: not started, in progress, blocked, in review, complete. Record the blocker and next action rather than hiding incomplete work behind a checked box.
+
+| Phase | Status | Owner | Exit evidence |
+| --- | --- | --- | --- |
+| 00 | Not started | Unassigned | Pending |
+| 01 | Not started | Unassigned | Pending |
+| 02 | Not started | Unassigned | Pending |
+| 03 | Not started | Unassigned | Pending |
+| 04 | Not started | Unassigned | Pending |
+| 05 | Not started | Unassigned | Pending |
+| 06 | Not started | Unassigned | Pending |
+| 07 | Not started | Unassigned | Pending |
+| 08 | Optional / not scheduled | Unassigned | Pending product decision |
+
+## Definition of done
+
+- Acceptance behavior is implemented and verified with checks appropriate to the risk.
+- Public contracts and examples reflect the behavior; host-specific behavior stays outside core.
+- Errors, cancellation, resource limits, and cleanup are handled for the new capability.
+- Security tests cover new trust boundaries or side effects.
+- No unrelated files or user changes are overwritten; secrets and generated local state are excluded from version control.
+- Task and phase status link to verification evidence; known limitations are recorded.
+
+Keep changes small: contracts and deterministic tests, implementation, then host presentation. Do not build later-phase infrastructure before its dependency gates pass. Commit and release policy should be established when the repository is bootstrapped.
+
+## Decision register
+
+| ID | Decision | Current position | Resolve by |
+| --- | --- | --- | --- |
+| D01 | Product shape | Confirmed: library first, CLI first host, VS Code ready | Established |
+| D02 | Language/runtime/package tooling | Proposed: TypeScript; validate runtime and packaging compatibility with intended VS Code host | P00 |
+| D03 | First model provider and model | Open; choose tool support, streaming, retention needs, cost, and credentials through a small spike | P00 |
+| D04 | Initial operating systems | Open; select one fully verified development/execution target and document the expansion matrix | P00 |
+| D05 | Initial repositories/languages | Open; select representative fixtures and expected repository size | P00 |
+| D06 | Execution isolation | Open; select an enforceable adapter and define unsupported behavior | P00 design, P04 implementation |
+| D07 | Persistence | Proposed: ephemeral library default, optional versioned local store; choose format after recovery requirements | P01 |
+| D08 | Distribution and license | Open; select package names, license, release channel, and compatibility promise | P00 intent, P05 final |
+| D09 | Telemetry and retention | Proposed: no content telemetry by default; configurable local retention | P00 |
+| D10 | Additional providers, indexing, hosting | Deferred until measured demand and a completed MVP | P07/P08 |
+
+Record accepted decisions in `docs/decisions/` during implementation, with context, options, decision, tradeoffs, and review trigger. Check current official documentation when selecting actual dependency versions, model features, or publishing integrations; this roadmap does not assert current vendor capabilities or prices.
+
+## Risk register
+
+| Risk | Impact | Mitigation / decision trigger |
+| --- | --- | --- |
+| Core becomes coupled to CLI | Editor integration requires rewrite | Public API-only embedded host test from Phase 01 |
+| Model changes behavior or fails | Unreliable tool calls and results | Provider normalization, strict schemas, bounded retries, reproducible evaluations |
+| Poor context selection | Confident but incorrect changes | Source references, task fixtures, lexical baseline before indexing |
+| Approval has a time-of-check/time-of-use gap | Wrong content or command executed | Immutable digests, content versions, access-time rechecks, workspace write guard |
+| Project command executes malicious code | Host data or network exposed | Real execution boundary, least environment access, explicit unsupported-mode failures |
+| Recovery overwrites newer changes | User work lost | Journal plus version-aware reconciliation; report manual recovery when necessary |
+| Streaming overwhelms host | Memory growth or lost approvals | Bounded queues, output truncation, terminal/approval event guarantees |
+| OS/editor differences arrive late | Packaging or cancellation fails | Runtime spike and fake editor host early, installation checks before release |
+| Feature scope grows too quickly | No stable usable release | MVP gate before extension polish, indexing, hosted services, or multi-agent work |
+
+## First implementation slice
+
+Complete Phase 00 decisions and produce a tiny vertical slice: an external sample imports the SDK, starts a request using a fake provider, receives ordered events, cancels a run, and obtains a terminal result. The CLI wraps that same API. This proves the library boundary before repository edits or real command execution exist.

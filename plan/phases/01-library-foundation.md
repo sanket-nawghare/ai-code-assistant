@@ -1,0 +1,36 @@
+# Phase 01 — Library foundation and thin CLI
+
+Outcome: a reusable engine that runs through a public API, with the CLI as one consumer.  
+Dependencies: Phase 00 exit gate.  
+Deliverables: repository tooling, core SDK, fake and real provider adapters, example consumer, minimal CLI.
+
+## 01.A — Bootstrap packages and checks
+
+- [ ] **P01.A.1:** Create the package workspace from [architecture](../architecture.md), starting only with core, selected provider, CLI, and example host. Add other adapter packages when needed.
+- [ ] **P01.A.2:** Configure formatting, linting, type checking, build, and deterministic test commands with one documented contributor workflow.
+- [ ] **P01.A.3:** Add CI for required checks and a lockfile; ignore credentials, session state, build output, and local caches.
+- [ ] **P01.A.4:** Define public exports and enforce dependency direction so core cannot import CLI/editor code or provider SDK public types.
+
+## 01.B — Implement lifecycle and events
+
+- [ ] **P01.B.1:** Implement assistant/session/run creation, validated configuration, one active run per session, and deterministic cleanup.
+- [ ] **P01.B.2:** Implement ordered typed events, terminal results, structured errors, and bounded event delivery.
+- [ ] **P01.B.3:** Implement cancellation, disposal, run budgets, and a deterministic fake provider with success/failure/slow-stream fixtures.
+- [ ] **P01.B.4:** Add an approval state-machine skeleton, initially exercised with simulated operations; enforce expiry, denial, and duplicate-response handling.
+- [ ] **P01.B.5:** Add optional store interfaces and an ephemeral implementation. Decide the local durable format before implementing saved sessions.
+
+## 01.C — Add provider and host adapters
+
+- [ ] **P01.C.1:** Implement the chosen provider adapter, normalizing streamed output, tool-call assembly, errors, cancellation, and available usage metadata.
+- [ ] **P01.C.2:** Add capability checks and bounded transient retries. Do not expose credentials or vendor-specific response objects in SDK events.
+- [ ] **P01.C.3:** Build a minimal CLI with configuration loading, provider credential injection, event rendering, and interrupt handling. Define machine-readable output and stable exit statuses.
+- [ ] **P01.C.4:** Build `examples/embedded-host` against public exports only. Drive it without stdin/stdout and use asynchronous simulated approvals.
+- [ ] **P01.C.5:** Write lifecycle/API documentation and test error, cancellation, disposal, slow consumer, and host disconnect behavior.
+
+## Verification and exit gate
+
+- Fake-provider sessions produce predictable ordered events and exactly one terminal result.
+- Both CLI and embedded example drive the same API; importing core performs no network or process actions.
+- A configured live provider completes a synthetic request, and authentication/timeouts map to documented errors.
+- Cancellation and resource cleanup pass deterministic tests. No repository writes or command execution are enabled yet.
+- Record latency/usage baseline from the spike and set initial performance budgets before later optimization.
