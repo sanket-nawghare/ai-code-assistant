@@ -54,3 +54,11 @@ Measure a cold and warm run on small and larger fixtures. Record machine, reposi
 ## Release evidence
 
 Store evaluation results with the release candidate, including failed tasks and known limitations. Check generated package contents, public type declarations, installation into a clean sample project, documented examples, and supported OS behavior. A successful source-tree test is not sufficient evidence that the published SDK works.
+
+## Later personalization and workflow gates
+
+[Phase 09](./phases/09-personalization.md) adds deterministic scope, precedence, forget/disable, and provenance checks plus paired tasks measuring preference adherence without degrading task correctness. Evaluate candidate extraction precision separately from whether the assistant follows an explicit saved preference.
+
+[Phase 10](./phases/10-skill-workflows.md) adds graph validation, serialization round trips, CLI/visual execution parity, and interruption/replay tests. Use fake providers/adapters to compare execution semantics; do not require identical prose from stochastic model calls. Durable resume and advanced loops have their own gates after the initial visual beta.
+
+These extend the existing quality suite when the features ship; they do not add implementation requirements to the MVP release.

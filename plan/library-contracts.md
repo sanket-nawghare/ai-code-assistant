@@ -89,3 +89,20 @@ Stable error codes should distinguish invalid configuration, unsupported capabil
 Set per-run ceilings for model calls, tool calls, tokens, elapsed time, bytes read, output bytes, and repair attempts. Retry transient model requests only within a bounded retry policy. Never replay writes or commands merely because transport failed.
 
 Publish a versioned public entry point; prevent hosts from importing package internals. Document compatibility, deprecation, and session schema migration policies. Use provider and host contract suites to verify adapters against the same behavior.
+
+## Later personalization and workflow contracts
+
+Prepare stable run/message/artifact identifiers in Phase 01 so feedback can refer to an exact output. The following optional contracts are implemented in [Phase 09](./phases/09-personalization.md) and [Phase 10](./phases/10-skill-workflows.md), not required for MVP construction:
+
+| Contract | Planned behavior |
+| --- | --- |
+| `FeedbackRecord` | Identifies profile, workspace, run/output target, signal type, correction/reason if supplied, and evidence source |
+| `PreferenceStore` | Scoped, versioned preferences with provenance; list/update/delete/export operations and retention |
+| `PreferenceResolver` | Resolves applicable preferences against current request and constraints; returns effective revisions and conflict explanations |
+| `SkillDefinition` / registry | Versioned typed inputs, outputs, configuration, required capabilities, effects, and installed implementation lookup |
+| `WorkflowDefinition` | Portable nodes, bindings, conditions, pinned skill versions, and limits; separate presentation metadata |
+| `WorkflowRuntime` | Validate/start workflows through SDK run handles; execute tools through existing policy; report node state and receipts |
+
+Proposed event extensions include `preference.proposed`, `preference.changed`, `preference.applied`, and `workflow.node.started/completed/failed/skipped`. Finalize schemas and compatibility behavior in the owning phase. Durable workflow pause/resume needs an explicit lifecycle extension and checkpoint contract; do not reinterpret `cancelled` as resumable or revive an old approval automatically.
+
+Hosts may provide a local profile identity before hosted authentication exists. Keep framework-specific graph/checkpointer objects and canvas state out of the public assistant API. [Behavior and precedence](./personalization-and-workflows.md).

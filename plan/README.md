@@ -1,13 +1,15 @@
 # AI Code Assistant — implementation plan
 
 Status: planning; implementation has not started.  
-Updated: 2026-11-05
+Updated: 2026-11-16
 
 ## Product direction
 
 Build a reusable AI code assistant library. Ship a CLI as its first consumer, while keeping the library ready for a VS Code extension and other host applications. Repository understanding, model orchestration, tool policy, patch handling, and execution belong in the library or injectable adapters. Terminal prompts, editor UI, and presentation belong in the host.
 
 The first supported workflow is: open a local repository → ask a question or request a change → inspect relevant context → review a proposed diff → approve application → approve a validation command → receive a summary supported by actual tool results.
+
+Later releases add learning from user feedback and commands, plus a visual editor for connecting reusable skills into executable workflows. See [personalization and visual skill workflows](./personalization-and-workflows.md) for the design and proposed LangGraph evaluation.
 
 ## How to use this plan
 
@@ -30,8 +32,12 @@ The first supported workflow is: open a local repository → ask a question or r
 | [06 — VS Code extension](./phases/06-vscode-extension.md) | Editor host using the same public library contracts | 05 | Editor beta |
 | [07 — Scale and intelligence](./phases/07-scale-and-intelligence.md) | Measured improvements in retrieval, latency, and cost | 05; coordinate with 06 | Optional capability releases |
 | [08 — Team and remote use](./phases/08-team-and-remote.md) | Optional authenticated shared/remote execution | 05 plus explicit product decision | Separate product milestone |
+| [09 — Personalization](./phases/09-personalization.md) | Scoped preferences learned from explicit instructions and feedback, with inspect/edit/forget controls | 05; 06 only for editor controls | Personalized SDK/CLI release |
+| [10 — Skill workflows](./phases/10-skill-workflows.md) | Typed skill registry, executable workflow definitions, and visual composition | 05 + 07.C; 06 for editor integration; 09 optional | Headless runtime → visual beta → durable flows |
 
 Phase 06 and Phase 07 can progress independently after Phase 05 if staffing permits. Phase 08 is deliberately outside the local MVP and requires a new threat model. A browser UI, autonomous background workers, and multi-agent coordination are not prerequisites for the SDK or CLI.
+
+Phase numbers are stable identifiers, not a strict schedule after the MVP. Phase 09 can begin directly after Phase 05 and is recommended before the visual builder. Phase 10 needs the tool contracts in 07.C, not the retrieval/indexing work in 07.A–B. Neither new phase depends on hosted/team features in Phase 08. Prepare API boundaries now; implement these features in their dedicated phases.
 
 ## MVP completion criteria
 
@@ -49,6 +55,7 @@ Phase 06 and Phase 07 can progress independently after Phase 05 if staffing perm
 - Initial use is one developer working in one local repository with credentials supplied by the host.
 - TypeScript is the proposed implementation language because the initial hosts can share one library. Runtime versions, libraries, provider choice, and distribution targets are Phase 00 decisions, not fixed commitments.
 - One production model provider is sufficient for MVP, but its SDK types must not leak into public contracts.
+- Personalization initially uses editable preference memory. LangGraph is a candidate orchestration runtime; its adoption and the visual canvas technology remain decisions to validate, not existing dependencies.
 - Local-first describes orchestration and storage; a configured cloud provider may receive selected source context. Offline operation is not promised.
 - Estimates are not commitments. After Phase 00, size each task using team capacity and a provider/packaging spike; prioritize the critical path above.
 
@@ -60,3 +67,4 @@ Phase 06 and Phase 07 can progress independently after Phase 05 if staffing perm
 - [Security, approval, and privacy requirements](./security-and-privacy.md)
 - [Testing and evaluation strategy](./quality-and-evaluation.md)
 - [Delivery process, decisions, and risk register](./delivery-and-decisions.md)
+- [Personalization and visual skill workflow design](./personalization-and-workflows.md)

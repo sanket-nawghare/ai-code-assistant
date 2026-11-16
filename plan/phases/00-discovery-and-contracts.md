@@ -17,6 +17,7 @@ Deliverables: decision records, SDK contract draft, fixture inventory, threat mo
 - [ ] **P00.B.2:** Spike one model provider's streaming, tool requests, cancellation, errors, usage reporting, and context limits. Use synthetic input and an explicit cost ceiling.
 - [ ] **P00.B.3:** Finalize [library contracts](../library-contracts.md): lifecycle, events, adapters, public types, approvals, structured errors, and ownership/disposal rules.
 - [ ] **P00.B.4:** Define package export and versioning strategy. Decide whether the first distribution is private/internal or public and select a license before release.
+- [ ] **P00.B.5:** Document the future preference, skill, and workflow boundaries; reserve stable feedback target IDs and a replaceable orchestration interface. Record LangGraph as a candidate for a later runtime spike without making the canvas or personalization a prerequisite for MVP.
 
 ## 00.C — Establish security and delivery gates
 

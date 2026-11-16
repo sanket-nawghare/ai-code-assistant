@@ -58,6 +58,7 @@ Keep contracts in `core` initially; split a contracts package only if packaging 
 
 - Start with one active run per session and one writer per workspace. Isolate sessions and enforce concurrency guards rather than accepting overlapping mutations.
 - Use a single bounded agent loop with explicit step, token, time, and tool-output limits. Introduce a planner only if evaluations show a need.
+- Keep orchestration behind the run controller so a later workflow runtime can reuse tool dispatch, approvals, budgets, and events. Evaluate LangGraph behind that boundary; expose portable workflow definitions rather than framework objects.
 - Start with file discovery and lexical search. Add syntax-aware or semantic retrieval in Phase 07 based on measured failures.
 - Inject filesystem/process adapters. A default local bundle may simplify construction, but raw environment reads and process exits stay outside core.
 - Use asynchronous public APIs. Streaming is available through an event iterator and authoritative completion through a result promise.
@@ -85,3 +86,11 @@ Keep contracts in `core` initially; split a contracts package only if packaging 
 - Contract tests run the workflow through both a terminal-like host and an in-memory editor-like host by Phase 05.
 
 The initial SDK is intended for supported desktop/server runtimes, not browser execution. A web host would require a service or suitable browser adapters and a separate security review.
+
+## Personalization and workflow extension points
+
+Phase 09 introduces optional preference storage and resolution distinct from session history. Use stable interaction/artifact IDs for feedback, host-supplied profile/workspace identity, and bounded preference context. Resolution records provenance and effective revisions; it does not expand tool permissions.
+
+Phase 10 introduces a skill registry and a workflow runtime that use the existing dispatcher. A visual canvas edits serialized definitions and consumes node events; orchestration and credentials remain in the host/runtime process. A VS Code webview can communicate with its extension host without requiring a hosted service.
+
+Candidate later packages are `personalization/`, `workflow/`, an optional `runtime-langgraph/`, and `workflow-editor/`. Add them only in the relevant phases; the base SDK must work without memory storage or canvas dependencies. [Detailed design and framework sources](./personalization-and-workflows.md).

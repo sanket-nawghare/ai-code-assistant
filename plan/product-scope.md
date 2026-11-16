@@ -38,6 +38,16 @@
 - Shared accounts, hosted workspaces, billing, enterprise administration, and team dashboards.
 - Semantic indexing and embeddings until baseline search has been measured.
 - A VS Code extension release; architectural readiness is required, its UI ships later.
+- Durable learning from feedback and visual skill composition; these ship in Phases 09 and 10.
+
+## Planned personalization and workflow capabilities
+
+- **Learn user taste:** remember explicit coding, tool, and response preferences; suggest preferences from repeated corrections; scope them to the user or repository and let users inspect, correct, or forget them.
+- **Respect task intent:** a one-off command stays local to the task; an instruction to remember changes future defaults. Current requests take precedence over saved preferences within policy and project constraints.
+- **Compose skills:** connect typed skill nodes, configure conditions, save a versioned workflow, and execute the same definition through the SDK, CLI, or visual host.
+- **Inspect execution:** show which preferences influenced a run and which workflow nodes ran, failed, or are waiting for input.
+
+The [feature design](./personalization-and-workflows.md) specifies behavior and framework options. Dedicated implementation tasks and acceptance gates are in [Phase 09](./phases/09-personalization.md) and [Phase 10](./phases/10-skill-workflows.md). Both capabilities support local operation without requiring the optional hosted product.
 
 ## Product measurements
 

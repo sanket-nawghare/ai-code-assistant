@@ -17,6 +17,8 @@ For each phase, assign an owner, estimate after its entry conditions are met, an
 | 06 | Not started | Unassigned | Pending |
 | 07 | Not started | Unassigned | Pending |
 | 08 | Optional / not scheduled | Unassigned | Pending product decision |
+| 09 | Planned / not started | Unassigned | Pending personalization gates |
+| 10 | Planned / not started | Unassigned | Pending workflow stage gates |
 
 ## Definition of done
 
@@ -43,6 +45,9 @@ Keep changes small: contracts and deterministic tests, implementation, then host
 | D08 | Distribution and license | Open; select package names, license, release channel, and compatibility promise | P00 intent, P05 final |
 | D09 | Telemetry and retention | Proposed: no content telemetry by default; configurable local retention | P00 |
 | D10 | Additional providers, indexing, hosting | Deferred until measured demand and a completed MVP | P07/P08 |
+| D11 | Feedback and user preferences | Planned: explicit memory first, scoped feedback inference, editable provenance; model training deferred | P00 boundaries; P09 behavior |
+| D12 | Orchestration framework | LangGraph is a candidate; keep a runtime boundary and verify its fit against SDK contracts before adoption | P00 boundary; P10.B spike |
+| D13 | Skill graph and visual editor | Planned: portable typed workflows; headless execution first; evaluate React Flow or an equivalent canvas | P07.C contracts; P10 implementation |
 
 Record accepted decisions in `docs/decisions/` during implementation, with context, options, decision, tradeoffs, and review trigger. Check current official documentation when selecting actual dependency versions, model features, or publishing integrations; this roadmap does not assert current vendor capabilities or prices.
 
@@ -59,6 +64,9 @@ Record accepted decisions in `docs/decisions/` during implementation, with conte
 | Streaming overwhelms host | Memory growth or lost approvals | Bounded queues, output truncation, terminal/approval event guarantees |
 | OS/editor differences arrive late | Packaging or cancellation fails | Runtime spike and fake editor host early, installation checks before release |
 | Feature scope grows too quickly | No stable usable release | MVP gate before extension polish, indexing, hosted services, or multi-agent work |
+| Feedback creates the wrong durable rule | Assistant repeatedly ignores actual intent | Explicit/task-only distinction, scoped evidence, candidate review, inspect/edit/forget controls |
+| Framework or canvas shapes the SDK | Hosts become coupled to one implementation | Portable workflow definition and optional runtime/editor adapters |
+| Workflow resume repeats an effect | Duplicate patches or commands | Pinned versions, durable receipts, reconciliation, and interruption tests at effect boundaries |
 
 ## First implementation slice
 

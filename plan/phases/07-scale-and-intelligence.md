@@ -27,6 +27,8 @@ Deliverables: only the improvements justified by benchmarks and actual integrati
 - [ ] **P07.C.3:** Document that loading in-process third-party code grants process privileges; use a separate process/isolation boundary for untrusted plugins.
 - [ ] **P07.C.4:** Add contract tests proving custom tools cannot bypass the supported policy/approval interface, and define the limits of that guarantee.
 
+Phase 10 uses these contracts to compose skills. Include typed input/output metadata and implementation/version references so tools can be wrapped as workflow nodes. This subphase can be scheduled after Phase 05 independently of retrieval work in 07.A–B when the visual workflow feature is prioritized. The skill registry, graph runtime, and canvas are implemented in [Phase 10](./10-skill-workflows.md).
+
 ## Exit gate
 
 - Each shipped improvement has a before/after evaluation showing benefit on declared workloads without failing safety gates.
