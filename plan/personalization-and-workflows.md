@@ -1,5 +1,9 @@
 # Personalization and visual skill workflows
 
+Phase 00 boundary decision: [Decision 0006](../docs/decisions/0006-future-extension-boundaries.md).
+That decision reserves stable feedback target IDs and the replaceable
+orchestration seam; this document owns later feature behavior and evaluation.
+
 Status: planned follow-up capabilities; added 2026-11-16.  
 Implementation phases: [09 — Personalization](./phases/09-personalization.md) and [10 — Skill workflows](./phases/10-skill-workflows.md).
 
