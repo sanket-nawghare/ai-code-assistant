@@ -8,8 +8,8 @@ For each phase, assign an owner, estimate after its entry conditions are met, an
 
 | Phase | Status | Owner | Exit evidence |
 | --- | --- | --- | --- |
-| 00 | In progress | Unassigned | 00.A reviewed; 00.B complete and awaiting review |
-| 01 | Not started | Unassigned | Pending |
+| 00 | In review | Primary developer | 00.A and 00.B reviewed; 00.C complete and awaiting review |
+| 01 | Ready after Phase 00 review | Primary developer | [24.5 focused-day backlog with 20% allowance](./phase-01-issue-backlog.md) |
 | 02 | Not started | Unassigned | Pending |
 | 03 | Not started | Unassigned | Pending |
 | 04 | Not started | Unassigned | Pending |
@@ -40,14 +40,15 @@ Keep changes small: contracts and deterministic tests, implementation, then host
 | D03 | First model provider and model | Accepted: Gemini Interactions API with configurable model, initially validated on `gemini-3.5-flash`, low thinking, and `store: false`; free tier restricted to synthetic/non-sensitive input | P00; [ADR 0004](../docs/decisions/0004-first-model-provider.md) |
 | D04 | Initial operating systems | Accepted: Ubuntu 24.04 LTS x86-64 is the first verified target; other platforms require the Phase 05 platform suite | P00; [ADR 0001](../docs/decisions/0001-initial-repository-and-platform-support.md) |
 | D05 | Initial repositories/languages | Accepted: TypeScript/JavaScript in one local Git worktree, evaluated from 1–10,000 eligible files and up to 100 MiB | P00; [ADR 0001](../docs/decisions/0001-initial-repository-and-platform-support.md) |
-| D06 | Execution isolation | Open; select an enforceable adapter and define unsupported behavior | P00 design, P04 implementation |
+| D06 | Execution isolation | Accepted: Bubblewrap namespaces, disposable workspace overlay, no network, cleared environment, bounded process tree; no unsandboxed fallback | P00 design, P04 implementation; [ADR 0008](../docs/decisions/0008-initial-command-isolation.md) |
 | D07 | Persistence | Proposed: ephemeral library default, optional versioned local store; choose format after recovery requirements | P01 |
 | D08 | Distribution and license | Accepted intent: internal fixed-version `0.x` packages first; explicit ESM exports; Apache-2.0 for reviewed public release | P00 intent, P05 final; [ADR 0005](../docs/decisions/0005-packaging-versioning-and-distribution.md) |
-| D09 | Telemetry and retention | Proposed: no content telemetry by default; configurable local retention | P00 |
+| D09 | Security defaults, telemetry, and retention | Accepted: canonical workspace boundary, layered exclusions, disclosed provider tier, read-only/ephemeral defaults, telemetry off | P00; [ADR 0007](../docs/decisions/0007-workspace-access-and-default-security-policy.md) |
 | D10 | Additional providers, indexing, hosting | Deferred until measured demand and a completed MVP | P07/P08; [ADR 0002](../docs/decisions/0002-mvp-product-boundary.md) |
 | D11 | Feedback and user preferences | Boundary accepted: stable immutable targets, explicit memory first, scoped provenance, inspect/edit/forget; behavior deferred | P00 boundary; P09 behavior; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
 | D12 | Orchestration framework | Boundary accepted: native replaceable driver first; LangGraph remains a Phase 10.B candidate behind contract tests | P00 boundary; P10.B spike; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
 | D13 | Skill graph and visual editor | Boundary accepted: portable typed definitions, headless execution, presentation metadata separate from runtime | P07.C contracts; P10 implementation; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
+| D14 | Quality and budget gates | Accepted: fixed MVP correctness/safety thresholds; Phase 01 baseline protocol freezes numeric latency, memory, token, and cost budgets before Phase 02 | P00 thresholds, P01 baseline; [ADR 0009](../docs/decisions/0009-quality-gates-and-budget-baseline.md) |
 
 Record accepted decisions in `docs/decisions/` during implementation, with context, options, decision, tradeoffs, and review trigger. Check current official documentation when selecting actual dependency versions, model features, or publishing integrations; this roadmap does not assert current vendor capabilities or prices.
 

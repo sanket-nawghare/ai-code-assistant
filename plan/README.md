@@ -1,6 +1,6 @@
 # AI Code Assistant — implementation plan
 
-Status: Phase 00 in progress; subphase 00.B complete and awaiting review.
+Status: Phase 00 in review; subphase 00.C complete and awaiting review.
 Updated: 2026-11-16
 
 ## Product direction
@@ -67,4 +67,5 @@ Phase numbers are stable identifiers, not a strict schedule after the MVP. Phase
 - [Security, approval, and privacy requirements](./security-and-privacy.md)
 - [Testing and evaluation strategy](./quality-and-evaluation.md)
 - [Delivery process, decisions, and risk register](./delivery-and-decisions.md)
+- [Phase 01 issue backlog, ownership, and estimates](./phase-01-issue-backlog.md)
 - [Personalization and visual skill workflow design](./personalization-and-workflows.md)
