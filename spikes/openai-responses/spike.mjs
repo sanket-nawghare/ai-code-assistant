@@ -122,6 +122,17 @@ export function normalizeHttpError(status, body, headers = new Headers()) {
   };
 }
 
+export function normalizeStreamError(event) {
+  const error = event.response?.error ?? event.error ?? event;
+  return {
+    kind: "provider_stream_error",
+    code: error?.code ?? "unknown",
+    message: error?.message ?? `OpenAI stream emitted ${event.type}.`,
+    param: error?.param ?? undefined,
+    retryable: false,
+  };
+}
+
 export async function* parseSse(chunks) {
   const decoder = new TextDecoder();
   let buffer = "";
@@ -211,7 +222,9 @@ export async function runToolStreaming(apiKey, request) {
     }
     if (event.type === "response.completed") completed = event.response;
     if (event.type === "response.failed" || event.type === "error") {
-      throw new Error(`Provider emitted ${event.type}.`);
+      throw Object.assign(new Error(`Provider emitted ${event.type}.`), {
+        providerError: normalizeStreamError(event),
+      });
     }
   }
 

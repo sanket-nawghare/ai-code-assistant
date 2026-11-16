@@ -6,6 +6,7 @@ import {
   assertWithinCostCeiling,
   buildRequests,
   normalizeHttpError,
+  normalizeStreamError,
   observedCostUsd,
   parseSse,
 } from "./spike.mjs";
@@ -61,6 +62,25 @@ test("provider HTTP errors are normalized without secret-bearing fields", () => 
       message: "Slow down",
       retryAfter: "3",
       retryable: true,
+    },
+  );
+});
+
+test("stream errors preserve safe diagnostics", () => {
+  assert.deepEqual(
+    normalizeStreamError({
+      type: "error",
+      code: "invalid_request_error",
+      message: "Unsupported request field",
+      param: "example",
+      sequence_number: 3,
+    }),
+    {
+      kind: "provider_stream_error",
+      code: "invalid_request_error",
+      message: "Unsupported request field",
+      param: "example",
+      retryable: false,
     },
   );
 });
