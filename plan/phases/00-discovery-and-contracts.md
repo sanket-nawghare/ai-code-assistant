@@ -22,7 +22,7 @@ Deliverables: decision records, SDK contract draft, fixture inventory, threat mo
 ## 00.C — Establish security and delivery gates
 
 - [x] **P00.C.1:** Review [security requirements](../security-and-privacy.md); define workspace access, exclusions, cloud disclosure, and default policy. See [Decision 0007](../../docs/decisions/0007-workspace-access-and-default-security-policy.md).
-- [ ] **P00.C.2:** Choose the initial command isolation approach and supported guarantees. Specify fail-closed behavior for unsupported restrictions.
+- [x] **P00.C.2:** Choose the initial command isolation approach and supported guarantees. Specify fail-closed behavior for unsupported restrictions. See [Decision 0008](../../docs/decisions/0008-initial-command-isolation.md).
 - [ ] **P00.C.3:** Finalize measurable quality thresholds and define how performance/cost budgets will be established after the foundation spike.
 - [ ] **P00.C.4:** Break the next phase into reviewable issues, assign owners, and estimate from the selected stack and available capacity.
 

@@ -42,7 +42,12 @@ are recorded in [Decision 0007](../docs/decisions/0007-workspace-access-and-defa
 
 Approval is not a sandbox. Project tests and scripts can execute arbitrary project code even when invoked through a familiar command name.
 
-Phase 00 chooses the supported execution boundary for the first operating system. Enforce filesystem, network, environment, and process limits where available. Report the actual guarantees through adapter capabilities. If a requested restricted mode cannot be enforced, reject it; do not silently fall back to unrestricted execution. An explicitly supported unsandboxed local mode requires a clear host warning and explicit selection.
+The initial Ubuntu executor uses Bubblewrap with deny-by-default mounts, an
+ephemeral workspace overlay, no host network, a cleared/allowlisted environment,
+and PID/session isolation. Sandboxed validation is the only MVP execution mode;
+there is no unsandboxed fallback. Hard CPU, memory, disk, syscall, and
+kernel-exploit isolation are not promised, and requests requiring them fail
+closed. See [Decision 0008](../docs/decisions/0008-initial-command-isolation.md).
 
 Use executable/argument arrays for initial commands; defer shell pipelines and arbitrary script strings. Inherit a minimal environment, exclude provider tokens, and pass only approved variables. Manage the process tree on timeout and cancellation. Cap output; apply redaction before storage or UI events. Output is untrusted context for later model requests.
 
