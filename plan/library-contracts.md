@@ -1,6 +1,10 @@
 # Library API and integration contracts
 
-These are proposed contracts to finalize in Phase 00. The examples describe behavior; they are not implemented exports.
+Status: accepted design contract for Phase 00. The normative v1 surface,
+lifecycle invariants, event semantics, adapter responsibilities, approval
+binding, structured errors, and ownership/disposal rules are defined in
+[SDK contract v1](../docs/contracts/sdk-v1.md). The examples below remain a
+readable overview and do not override the normative contract.
 
 ## Consumer lifecycle
 
