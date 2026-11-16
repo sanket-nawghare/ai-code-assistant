@@ -48,6 +48,7 @@ Keep changes small: contracts and deterministic tests, implementation, then host
 | D11 | Feedback and user preferences | Boundary accepted: stable immutable targets, explicit memory first, scoped provenance, inspect/edit/forget; behavior deferred | P00 boundary; P09 behavior; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
 | D12 | Orchestration framework | Boundary accepted: native replaceable driver first; LangGraph remains a Phase 10.B candidate behind contract tests | P00 boundary; P10.B spike; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
 | D13 | Skill graph and visual editor | Boundary accepted: portable typed definitions, headless execution, presentation metadata separate from runtime | P07.C contracts; P10 implementation; [ADR 0006](../docs/decisions/0006-future-extension-boundaries.md) |
+| D14 | Quality and budget gates | Accepted: fixed MVP correctness/safety thresholds; Phase 01 baseline protocol freezes numeric latency, memory, token, and cost budgets before Phase 02 | P00 thresholds, P01 baseline; [ADR 0009](../docs/decisions/0009-quality-gates-and-budget-baseline.md) |
 
 Record accepted decisions in `docs/decisions/` during implementation, with context, options, decision, tradeoffs, and review trigger. Check current official documentation when selecting actual dependency versions, model features, or publishing integrations; this roadmap does not assert current vendor capabilities or prices.
 
