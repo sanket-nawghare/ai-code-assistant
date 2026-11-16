@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const rootUrl = new URL("../", import.meta.url);
+
+async function readJson(relativePath) {
+  return JSON.parse(await readFile(new URL(relativePath, rootUrl), "utf8"));
+}
+
+test("workspace declares only the Phase 01 bootstrap packages", async () => {
+  const workspace = await readFile(
+    new URL("pnpm-workspace.yaml", rootUrl),
+    "utf8",
+  );
+
+  assert.match(workspace, /^packages:\n  - packages\/\*\n  - examples\/\*/m);
+
+  const expectedPackages = new Map([
+    ["packages/core/package.json", "@ai-code-assistant/core"],
+    [
+      "packages/provider-gemini/package.json",
+      "@ai-code-assistant/provider-gemini",
+    ],
+    ["packages/cli/package.json", "@ai-code-assistant/cli"],
+    [
+      "examples/embedded-host/package.json",
+      "@ai-code-assistant/example-embedded-host",
+    ],
+  ]);
+
+  for (const [manifestPath, expectedName] of expectedPackages) {
+    const manifest = await readJson(manifestPath);
+    assert.equal(manifest.name, expectedName);
+    assert.equal(manifest.version, "0.1.0");
+    assert.equal(manifest.private, true);
+    assert.equal(manifest.type, "module");
+    assert.equal(manifest.engines.node, ">=24 <27");
+  }
+});
+
+test("root pins the selected package manager", async () => {
+  const manifest = await readJson("package.json");
+
+  assert.equal(manifest.private, true);
+  assert.equal(manifest.packageManager, "pnpm@12.21.0");
+  assert.equal(manifest.engines.pnpm, ">=12 <13");
+});

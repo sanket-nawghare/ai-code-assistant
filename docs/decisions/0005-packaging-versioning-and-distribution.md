@@ -21,7 +21,7 @@ Phase 01 may create these npm-compatible workspace packages:
 | Workspace name | Responsibility | Initial public entry points |
 | --- | --- | --- |
 | `@ai-code-assistant/core` | Public SDK contracts, lifecycle, policy, orchestration | `.` only |
-| `@ai-code-assistant/provider-openai` | OpenAI provider adapter | `.` only |
+| `@ai-code-assistant/provider-gemini` | Gemini provider adapter | `.` only |
 | `@ai-code-assistant/workspace-local` | Local workspace/search adapter | `.` only |
 | `@ai-code-assistant/executor-local` | Local process adapter and capability report | `.` only |
 | `@ai-code-assistant/storage-local` | Optional local session store | `.` only |

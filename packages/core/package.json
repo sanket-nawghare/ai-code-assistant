@@ -1,0 +1,9 @@
+{
+  "name": "@ai-code-assistant/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <27"
+  }
+}
