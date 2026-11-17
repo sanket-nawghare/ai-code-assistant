@@ -9,7 +9,7 @@ For each phase, assign an owner, estimate after its entry conditions are met, an
 | Phase | Status | Owner | Exit evidence |
 | --- | --- | --- | --- |
 | 00 | Complete | Primary developer | 00.A, 00.B, and 00.C completed and reviewed; all Phase 00 task evidence is linked from the [phase plan](./phases/00-discovery-and-contracts.md) |
-| 01 | Ready after Phase 00 review | Primary developer | [24.5 focused-day backlog with 20% allowance](./phase-01-issue-backlog.md) |
+| 01 | In progress | Primary developer | [24.5 focused-day backlog with 20% allowance](./phase-01-issue-backlog.md); 01.A implementation underway |
 | 02 | Not started | Unassigned | Pending |
 | 03 | Not started | Unassigned | Pending |
 | 04 | Not started | Unassigned | Pending |

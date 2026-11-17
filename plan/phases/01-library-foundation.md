@@ -9,7 +9,7 @@ Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../p
 
 - [x] **P01.A.1:** Create the package workspace from [architecture](../architecture.md), starting only with core, selected provider, CLI, and example host. Add other adapter packages when needed. Evidence: workspace layout tests and pnpm 12 clean-install/workspace discovery checks.
 - [x] **P01.A.2:** Configure formatting, linting, type checking, build, and deterministic test commands with one documented contributor workflow. Evidence: `corepack pnpm check` passes formatting, linting, strict project type checks, deterministic tests, and build.
-- [ ] **P01.A.3:** Add CI for required checks and a lockfile; ignore credentials, session state, build output, and local caches.
+- [x] **P01.A.3:** Add CI for required checks and a lockfile; ignore credentials, session state, build output, and local caches. Evidence: the frozen pnpm 12 install and full required-check workflow pass locally; CI covers Node 24 and 26 on Ubuntu 24.04.
 - [ ] **P01.A.4:** Define public exports and enforce dependency direction so core cannot import CLI/editor code or provider SDK public types.
 
 ## 01.B — Implement lifecycle and events

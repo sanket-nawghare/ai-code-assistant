@@ -6,7 +6,7 @@
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "build": "tsc --build --pretty false",
-    "check": "corepack pnpm format:check && corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test && corepack pnpm build",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build",
     "format": "biome format --write packages examples tests package.json biome.json tsconfig.json tsconfig.base.json CONTRIBUTING.md",
     "format:check": "biome format packages examples tests package.json biome.json tsconfig.json tsconfig.base.json CONTRIBUTING.md",
     "lint": "biome lint packages examples tests spikes",
