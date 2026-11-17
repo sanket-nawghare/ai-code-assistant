@@ -43,6 +43,7 @@ export interface ProviderRequest {
 
 export type ProviderEvent =
   | { type: "text.delta"; text: string }
+  | { type: "usage"; usage: Partial<UsageSummary> }
   | { type: "completed" };
 
 export interface DisposableAdapter {
@@ -63,8 +64,16 @@ export interface WorkspaceAdapter extends DisposableAdapter {
 }
 
 export interface ResourceLimits {
+  elapsedMs: number;
+  modelCalls: number;
+  toolCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  bytesRead: number;
   cancellationGraceMs: number;
   eventQueueBytes: number;
+  commandOutputBytes: number;
+  repairAttempts: number;
 }
 
 export type Ownership = "borrowed" | "owned";
@@ -89,6 +98,7 @@ export interface CreateSessionInput {
 export interface StartRunInput {
   input: string;
   signal?: AbortSignal;
+  limits?: Partial<ResourceLimits>;
   metadata?: Readonly<Record<string, string>>;
 }
 
@@ -129,6 +139,7 @@ export type RunEvent =
   | EventBase<"run.started", Readonly<Record<string, never>>>
   | EventBase<"message.delta", { text: string }>
   | EventBase<"message.completed", { text: string }>
+  | EventBase<"usage.updated", UsageSummary>
   | EventBase<
       "output.truncated",
       { family: "message.delta" | "message.completed"; omittedBytes: number }

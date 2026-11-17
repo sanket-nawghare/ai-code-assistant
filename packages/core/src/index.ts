@@ -4,6 +4,7 @@ export {
   createAssistant,
 } from "./assistant.js";
 export { SdkError } from "./errors.js";
+export { DeterministicFakeProvider } from "./fake-provider.js";
 export type {
   AdapterOwnership,
   Assistant,
@@ -27,3 +28,4 @@ export type {
   WorkspaceAdapter,
   WorkspaceCapabilities,
 } from "./types.js";
+export type { FakeProviderFixture } from "./fake-provider.js";

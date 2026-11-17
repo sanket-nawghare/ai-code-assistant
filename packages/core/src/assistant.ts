@@ -19,8 +19,16 @@ export const SDK_CONTRACT_VERSION = 1 as const;
 export const RUN_EVENT_SCHEMA_VERSION = 1 as const;
 
 const DEFAULT_LIMITS: ResourceLimits = Object.freeze({
+  elapsedMs: 60_000,
+  modelCalls: 1,
+  toolCalls: 0,
+  inputTokens: 100_000,
+  outputTokens: 8_192,
+  bytesRead: 0,
   cancellationGraceMs: 1_000,
   eventQueueBytes: 64 * 1_024,
+  commandOutputBytes: 0,
+  repairAttempts: 0,
 });
 
 const DEFAULT_OWNERSHIP: AdapterOwnership = Object.freeze({
@@ -76,10 +84,36 @@ function validateOptions(options: AssistantOptions): void {
   }
   requireAdapter(options.provider, "provider");
   requireAdapter(options.workspace, "workspace");
+  if (
+    Object.values(options.ownership ?? {}).some(
+      (value) => value !== "borrowed" && value !== "owned",
+    )
+  ) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "Adapter ownership must be borrowed or owned.",
+    );
+  }
+  for (const [name, ownership] of Object.entries(options.ownership ?? {})) {
+    if (ownership !== "borrowed" && ownership !== "owned") {
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        `${name} ownership must be borrowed or owned.`,
+      );
+    }
+  }
 
   for (const [name, value, allowZero] of [
+    ["elapsedMs", options.limits?.elapsedMs, false],
+    ["modelCalls", options.limits?.modelCalls, true],
+    ["toolCalls", options.limits?.toolCalls, true],
+    ["inputTokens", options.limits?.inputTokens, true],
+    ["outputTokens", options.limits?.outputTokens, true],
+    ["bytesRead", options.limits?.bytesRead, true],
     ["cancellationGraceMs", options.limits?.cancellationGraceMs, true],
     ["eventQueueBytes", options.limits?.eventQueueBytes, false],
+    ["commandOutputBytes", options.limits?.commandOutputBytes, true],
+    ["repairAttempts", options.limits?.repairAttempts, true],
   ] as const) {
     if (
       value !== undefined &&
@@ -93,6 +127,30 @@ function validateOptions(options: AssistantOptions): void {
   }
 }
 
+function resolveRunLimits(
+  maximum: ResourceLimits,
+  override: Partial<ResourceLimits> | undefined,
+): ResourceLimits {
+  if (override === undefined) return maximum;
+  for (const [name, value] of Object.entries(override) as [
+    keyof ResourceLimits,
+    number,
+  ][]) {
+    const minimum = name === "elapsedMs" || name === "eventQueueBytes" ? 1 : 0;
+    if (
+      !Number.isSafeInteger(value) ||
+      value < minimum ||
+      value > maximum[name]
+    ) {
+      throw new SdkError(
+        "INVALID_INPUT",
+        `Run limit ${name} must be a valid value no broader than the assistant limit.`,
+      );
+    }
+  }
+  return { ...maximum, ...override };
+}
+
 class FoundationRun implements RunHandle {
   readonly id = globalThis.crypto.randomUUID();
   readonly events: AsyncIterable<RunEvent>;
@@ -101,6 +159,7 @@ class FoundationRun implements RunHandle {
   readonly #sessionId: string;
   readonly #provider: ProviderAdapter;
   readonly #input: StartRunInput;
+  readonly #limits: ResourceLimits;
   readonly #eventQueue: BoundedEventQueue<RunEvent>;
   readonly #abortController = new AbortController();
   readonly #onSettled: () => void;
@@ -108,6 +167,9 @@ class FoundationRun implements RunHandle {
   #settled = false;
   #sequence = 0;
   #omittedBytes = 0;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #budgetError: SdkError | undefined;
+  #usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
   constructor(
     sessionId: string,
@@ -119,6 +181,7 @@ class FoundationRun implements RunHandle {
     this.#sessionId = sessionId;
     this.#provider = provider;
     this.#input = input;
+    this.#limits = limits;
     this.#onSettled = onSettled;
     this.#eventQueue = new BoundedEventQueue(limits.eventQueueBytes);
     this.events = this.#eventQueue;
@@ -142,8 +205,15 @@ class FoundationRun implements RunHandle {
   }
 
   async cancel(reason?: string): Promise<void> {
+    if (this.#settled) return;
     this.#abortController.abort(reason);
-    await this.result;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    const graceElapsed = new Promise<void>((resolve) => {
+      graceTimer = setTimeout(resolve, this.#limits.cancellationGraceMs);
+    });
+    await Promise.race([this.result, graceElapsed]);
+    if (graceTimer !== undefined) clearTimeout(graceTimer);
+    if (!this.#settled) this.#finish("cancelled", reason ?? "Run cancelled.");
   }
 
   async #execute(): Promise<void> {
@@ -151,6 +221,24 @@ class FoundationRun implements RunHandle {
       this.#finish("cancelled", "Run cancelled before provider invocation.");
       return;
     }
+    if (this.#limits.modelCalls < 1) {
+      this.#finish(
+        "failed",
+        "Run model-call budget is exhausted.",
+        new SdkError(
+          "RESOURCE_LIMIT_EXCEEDED",
+          "Run model-call budget is exhausted.",
+        ),
+      );
+      return;
+    }
+    this.#timer = setTimeout(() => {
+      this.#budgetError = new SdkError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        "Run elapsed-time budget was exceeded.",
+      );
+      this.#abortController.abort(this.#budgetError);
+    }, this.#limits.elapsedMs);
 
     let output = "";
     try {
@@ -166,16 +254,37 @@ class FoundationRun implements RunHandle {
         if (event.type === "text.delta") {
           output += event.text;
           this.#emitData("message.delta", { text: event.text });
+        } else if (event.type === "usage") {
+          this.#usage = {
+            inputTokens: event.usage.inputTokens ?? this.#usage.inputTokens,
+            outputTokens: event.usage.outputTokens ?? this.#usage.outputTokens,
+            totalTokens: event.usage.totalTokens ?? this.#usage.totalTokens,
+          };
+          this.#emitControl("usage.updated", { ...this.#usage });
+          if (
+            this.#usage.inputTokens > this.#limits.inputTokens ||
+            this.#usage.outputTokens > this.#limits.outputTokens
+          ) {
+            this.#budgetError = new SdkError(
+              "RESOURCE_LIMIT_EXCEEDED",
+              "Run token budget was exceeded.",
+            );
+            this.#abortController.abort(this.#budgetError);
+          }
         }
       }
-      if (this.#abortController.signal.aborted) {
+      if (this.#budgetError !== undefined) {
+        this.#finish("failed", this.#budgetError.message, this.#budgetError);
+      } else if (this.#abortController.signal.aborted) {
         this.#finish("cancelled", "Run cancelled.");
       } else {
         this.#emitData("message.completed", { text: output });
         this.#finish("completed", output);
       }
     } catch (error) {
-      if (this.#abortController.signal.aborted) {
+      if (this.#budgetError !== undefined) {
+        this.#finish("failed", this.#budgetError.message, this.#budgetError);
+      } else if (this.#abortController.signal.aborted) {
         this.#finish("cancelled", "Run cancelled.");
       } else {
         const sdkError = normalizeError(error);
@@ -191,6 +300,7 @@ class FoundationRun implements RunHandle {
   ): void {
     if (this.#settled) return;
     this.#settled = true;
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
     const result: RunResult = {
       schemaVersion: 1,
       sessionId: this.#sessionId,
@@ -200,7 +310,7 @@ class FoundationRun implements RunHandle {
       references: [],
       changes: [],
       commands: [],
-      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      usage: { ...this.#usage },
       warnings: [],
       ...(error === undefined ? {} : { error: error.toJSON() }),
     };
@@ -300,12 +410,13 @@ class FoundationSession implements Session {
       throw new SdkError("INVALID_INPUT", "Run input must not be empty.");
     }
     requireRecordOfStrings(input.metadata, "Run metadata");
+    const limits = resolveRunLimits(this.#limits, input.limits);
 
     const run = new FoundationRun(
       this.id,
       this.#provider,
       input,
-      this.#limits,
+      limits,
       () => {
         if (this.#activeRun === run) this.#activeRun = undefined;
       },
@@ -335,6 +446,7 @@ class FoundationAssistant implements Assistant {
   readonly #ownership: AdapterOwnership;
   readonly #sessions = new Set<FoundationSession>();
   #disposed = false;
+  #disposePromise: Promise<void> | undefined;
 
   constructor(options: AssistantOptions) {
     this.#provider = options.provider;
@@ -383,11 +495,44 @@ class FoundationAssistant implements Assistant {
     return session;
   }
 
-  async dispose(): Promise<void> {
-    if (this.#disposed) return;
+  dispose(): Promise<void> {
+    this.#disposePromise ??= this.#performDispose();
+    return this.#disposePromise;
+  }
+
+  async #performDispose(): Promise<void> {
     this.#disposed = true;
-    await Promise.all([...this.#sessions].map((session) => session.close()));
-    void this.#ownership;
+    const failures: unknown[] = [];
+    const sessionResults = await Promise.allSettled(
+      [...this.#sessions].map((session) => session.close()),
+    );
+    failures.push(
+      ...sessionResults
+        .filter((result) => result.status === "rejected")
+        .map((result) => result.reason),
+    );
+
+    for (const [name, adapter] of [
+      ["workspace", this.#workspace],
+      ["provider", this.#provider],
+    ] as const) {
+      if (this.#ownership[name] !== "owned" || adapter.dispose === undefined) {
+        continue;
+      }
+      try {
+        await adapter.dispose();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
+    if (failures.length > 0) {
+      throw new SdkError(
+        "ADAPTER_FAILURE",
+        "One or more resources failed to dispose.",
+        { details: { failures: failures.length } },
+      );
+    }
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
