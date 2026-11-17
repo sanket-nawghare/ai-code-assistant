@@ -15,7 +15,7 @@ Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../p
 ## 01.B — Implement lifecycle and events
 
 - [x] **P01.B.1:** Implement assistant/session/run creation, validated configuration, one active run per session, and deterministic cleanup. Evidence: lifecycle tests cover side-effect-free construction, validation, delayed run start, overlap rejection, session close, and idempotent assistant disposal.
-- [ ] **P01.B.2:** Implement ordered typed events, terminal results, structured errors, and bounded event delivery.
+- [x] **P01.B.2:** Implement ordered typed events, terminal results, structured errors, and bounded event delivery. Evidence: event tests verify contiguous ordering, one matching terminal event/result, single-consumer enforcement, structured failures, and slow-consumer truncation without blocking completion.
 - [ ] **P01.B.3:** Implement cancellation, disposal, run budgets, and a deterministic fake provider with success/failure/slow-stream fixtures.
 - [ ] **P01.B.4:** Add an approval state-machine skeleton, initially exercised with simulated operations; enforce expiry, denial, and duplicate-response handling.
 - [ ] **P01.B.5:** Add optional store interfaces and an ephemeral implementation. Decide the local durable format before implementing saved sessions.

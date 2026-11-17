@@ -15,6 +15,7 @@ export type {
   ProviderEvent,
   ProviderRequest,
   ResourceLimits,
+  RunEvent,
   RunHandle,
   RunResult,
   RunStatus,

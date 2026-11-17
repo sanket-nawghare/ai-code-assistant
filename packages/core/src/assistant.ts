@@ -1,4 +1,5 @@
 import { normalizeError, SdkError } from "./errors.js";
+import { BoundedEventQueue } from "./event-queue.js";
 import type {
   AdapterOwnership,
   Assistant,
@@ -6,6 +7,7 @@ import type {
   CreateSessionInput,
   ProviderAdapter,
   ResourceLimits,
+  RunEvent,
   RunHandle,
   RunResult,
   Session,
@@ -18,6 +20,7 @@ export const RUN_EVENT_SCHEMA_VERSION = 1 as const;
 
 const DEFAULT_LIMITS: ResourceLimits = Object.freeze({
   cancellationGraceMs: 1_000,
+  eventQueueBytes: 64 * 1_024,
 });
 
 const DEFAULT_OWNERSHIP: AdapterOwnership = Object.freeze({
@@ -73,45 +76,52 @@ function validateOptions(options: AssistantOptions): void {
   }
   requireAdapter(options.provider, "provider");
   requireAdapter(options.workspace, "workspace");
-  if (
-    options.limits?.cancellationGraceMs !== undefined &&
-    (!Number.isSafeInteger(options.limits.cancellationGraceMs) ||
-      options.limits.cancellationGraceMs < 0)
-  ) {
-    throw new SdkError(
-      "INVALID_CONFIGURATION",
-      "cancellationGraceMs must be a non-negative safe integer.",
-    );
+
+  for (const [name, value, allowZero] of [
+    ["cancellationGraceMs", options.limits?.cancellationGraceMs, true],
+    ["eventQueueBytes", options.limits?.eventQueueBytes, false],
+  ] as const) {
+    if (
+      value !== undefined &&
+      (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1))
+    ) {
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        `${name} must be a ${allowZero ? "non-negative" : "positive"} safe integer.`,
+      );
+    }
   }
 }
 
-const emptyEvents: AsyncIterable<never> = Object.freeze({
-  async *[Symbol.asyncIterator]() {},
-});
-
 class FoundationRun implements RunHandle {
   readonly id = globalThis.crypto.randomUUID();
-  readonly events = emptyEvents;
+  readonly events: AsyncIterable<RunEvent>;
   readonly result: Promise<RunResult>;
 
   readonly #sessionId: string;
   readonly #provider: ProviderAdapter;
   readonly #input: StartRunInput;
+  readonly #eventQueue: BoundedEventQueue<RunEvent>;
   readonly #abortController = new AbortController();
   readonly #onSettled: () => void;
   #resolveResult!: (result: RunResult) => void;
   #settled = false;
+  #sequence = 0;
+  #omittedBytes = 0;
 
   constructor(
     sessionId: string,
     provider: ProviderAdapter,
     input: StartRunInput,
+    limits: ResourceLimits,
     onSettled: () => void,
   ) {
     this.#sessionId = sessionId;
     this.#provider = provider;
     this.#input = input;
     this.#onSettled = onSettled;
+    this.#eventQueue = new BoundedEventQueue(limits.eventQueueBytes);
+    this.events = this.#eventQueue;
     this.result = new Promise((resolve) => {
       this.#resolveResult = resolve;
     });
@@ -127,6 +137,7 @@ class FoundationRun implements RunHandle {
         );
       }
     }
+    this.#emitControl("run.started", {});
     queueMicrotask(() => void this.#execute());
   }
 
@@ -152,11 +163,15 @@ class FoundationRun implements RunHandle {
         this.#abortController.signal,
       )) {
         if (this.#abortController.signal.aborted) break;
-        if (event.type === "text.delta") output += event.text;
+        if (event.type === "text.delta") {
+          output += event.text;
+          this.#emitData("message.delta", { text: event.text });
+        }
       }
       if (this.#abortController.signal.aborted) {
         this.#finish("cancelled", "Run cancelled.");
       } else {
+        this.#emitData("message.completed", { text: output });
         this.#finish("completed", output);
       }
     } catch (error) {
@@ -176,7 +191,7 @@ class FoundationRun implements RunHandle {
   ): void {
     if (this.#settled) return;
     this.#settled = true;
-    this.#resolveResult({
+    const result: RunResult = {
       schemaVersion: 1,
       sessionId: this.#sessionId,
       runId: this.id,
@@ -188,8 +203,62 @@ class FoundationRun implements RunHandle {
       usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
       warnings: [],
       ...(error === undefined ? {} : { error: error.toJSON() }),
-    });
+    };
+
+    this.#flushTruncation();
+    if (status === "completed") {
+      this.#emitControl("run.completed", { summary });
+    } else if (status === "failed") {
+      this.#emitControl("run.failed", {
+        error:
+          result.error ??
+          new SdkError("INTERNAL_ERROR", "Run failed.").toJSON(),
+      });
+    } else {
+      this.#emitControl("run.cancelled", { reason: summary });
+    }
+    this.#eventQueue.close();
+    this.#resolveResult(result);
     this.#onSettled();
+  }
+
+  #event(type: RunEvent["type"], payload: RunEvent["payload"]): RunEvent {
+    return {
+      schemaVersion: 1,
+      id: globalThis.crypto.randomUUID(),
+      sessionId: this.#sessionId,
+      runId: this.id,
+      sequence: this.#sequence + 1,
+      timestamp: new Date().toISOString(),
+      type,
+      payload,
+    } as RunEvent;
+  }
+
+  #emitData<TType extends "message.delta" | "message.completed">(
+    type: TType,
+    payload: Extract<RunEvent, { type: TType }>["payload"],
+  ): void {
+    const outcome = this.#eventQueue.pushData(this.#event(type, payload));
+    if (outcome.accepted) this.#sequence += 1;
+    else this.#omittedBytes += outcome.bytes;
+  }
+
+  #emitControl<TType extends RunEvent["type"]>(
+    type: TType,
+    payload: Extract<RunEvent, { type: TType }>["payload"],
+  ): void {
+    this.#eventQueue.pushControl(this.#event(type, payload));
+    this.#sequence += 1;
+  }
+
+  #flushTruncation(): void {
+    if (this.#omittedBytes === 0) return;
+    this.#emitControl("output.truncated", {
+      family: "message.delta",
+      omittedBytes: this.#omittedBytes,
+    });
+    this.#omittedBytes = 0;
   }
 }
 
@@ -197,6 +266,7 @@ class FoundationSession implements Session {
   readonly id = globalThis.crypto.randomUUID();
   readonly workspaceId: string;
   readonly #provider: ProviderAdapter;
+  readonly #limits: ResourceLimits;
   readonly #onClosed: () => void;
   #activeRun: FoundationRun | undefined;
   #closed = false;
@@ -204,10 +274,12 @@ class FoundationSession implements Session {
   constructor(
     workspaceId: string,
     provider: ProviderAdapter,
+    limits: ResourceLimits,
     onClosed: () => void,
   ) {
     this.workspaceId = workspaceId;
     this.#provider = provider;
+    this.#limits = limits;
     this.#onClosed = onClosed;
   }
 
@@ -229,9 +301,15 @@ class FoundationSession implements Session {
     }
     requireRecordOfStrings(input.metadata, "Run metadata");
 
-    const run = new FoundationRun(this.id, this.#provider, input, () => {
-      if (this.#activeRun === run) this.#activeRun = undefined;
-    });
+    const run = new FoundationRun(
+      this.id,
+      this.#provider,
+      input,
+      this.#limits,
+      () => {
+        if (this.#activeRun === run) this.#activeRun = undefined;
+      },
+    );
     this.#activeRun = run;
     return run;
   }
@@ -295,8 +373,11 @@ class FoundationAssistant implements Assistant {
     }
 
     let session: FoundationSession;
-    session = new FoundationSession(input.workspaceId, this.#provider, () =>
-      this.#sessions.delete(session),
+    session = new FoundationSession(
+      input.workspaceId,
+      this.#provider,
+      this.#limits,
+      () => this.#sessions.delete(session),
     );
     this.#sessions.add(session);
     return session;
@@ -306,7 +387,6 @@ class FoundationAssistant implements Assistant {
     if (this.#disposed) return;
     this.#disposed = true;
     await Promise.all([...this.#sessions].map((session) => session.close()));
-    void this.#limits;
     void this.#ownership;
   }
 

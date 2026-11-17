@@ -5,7 +5,15 @@ export type SdkErrorCode =
   | "ASSISTANT_DISPOSED"
   | "SESSION_CLOSED"
   | "RUN_ALREADY_ACTIVE"
+  | "EVENT_STREAM_ALREADY_CONSUMED"
+  | "RESOURCE_LIMIT_EXCEEDED"
+  | "PROVIDER_AUTHENTICATION"
+  | "PROVIDER_RATE_LIMIT"
+  | "PROVIDER_TIMEOUT"
+  | "PROVIDER_UNAVAILABLE"
+  | "PROVIDER_INVALID_RESPONSE"
   | "ADAPTER_FAILURE"
+  | "INTERNAL_ERROR"
   | "CANCELLED";
 
 export interface SerializedSdkError {
@@ -56,6 +64,7 @@ export interface WorkspaceAdapter extends DisposableAdapter {
 
 export interface ResourceLimits {
   cancellationGraceMs: number;
+  eventQueueBytes: number;
 }
 
 export type Ownership = "borrowed" | "owned";
@@ -105,9 +114,32 @@ export interface RunResult {
   error?: SerializedSdkError;
 }
 
+export interface EventBase<TType extends string, TPayload> {
+  schemaVersion: 1;
+  id: string;
+  sessionId: string;
+  runId: string;
+  sequence: number;
+  timestamp: string;
+  type: TType;
+  payload: TPayload;
+}
+
+export type RunEvent =
+  | EventBase<"run.started", Readonly<Record<string, never>>>
+  | EventBase<"message.delta", { text: string }>
+  | EventBase<"message.completed", { text: string }>
+  | EventBase<
+      "output.truncated",
+      { family: "message.delta" | "message.completed"; omittedBytes: number }
+    >
+  | EventBase<"run.completed", { summary: string }>
+  | EventBase<"run.failed", { error: SerializedSdkError }>
+  | EventBase<"run.cancelled", { reason?: string }>;
+
 export interface RunHandle {
   readonly id: string;
-  readonly events: AsyncIterable<never>;
+  readonly events: AsyncIterable<RunEvent>;
   readonly result: Promise<RunResult>;
   cancel(reason?: string): Promise<void>;
 }
