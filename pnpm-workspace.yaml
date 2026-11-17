@@ -1,0 +1,7 @@
+packages:
+  - packages/*
+  - examples/*
+
+engineStrict: true
+
+minimumReleaseAge: 1440
