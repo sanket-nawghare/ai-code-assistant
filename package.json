@@ -4,8 +4,22 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "build": "tsc --build --pretty false",
+    "check": "corepack pnpm format:check && corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test && corepack pnpm build",
+    "format": "biome format --write packages examples tests package.json biome.json tsconfig.json tsconfig.base.json CONTRIBUTING.md",
+    "format:check": "biome format packages examples tests package.json biome.json tsconfig.json tsconfig.base.json CONTRIBUTING.md",
+    "lint": "biome lint packages examples tests spikes",
+    "test": "node --test",
+    "typecheck": "tsc --build --pretty false --noEmit"
+  },
   "engines": {
     "node": ">=24 <27",
     "pnpm": ">=12 <13"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.7",
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2"
   }
 }

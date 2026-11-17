@@ -14,7 +14,10 @@ test("workspace declares only the Phase 01 bootstrap packages", async () => {
     "utf8",
   );
 
-  assert.match(workspace, /^packages:\n  - packages\/\*\n  - examples\/\*/m);
+  assert.match(
+    workspace,
+    /^packages:\n {2}- packages\/\*\n {2}- examples\/\*/m,
+  );
 
   const expectedPackages = new Map([
     ["packages/core/package.json", "@ai-code-assistant/core"],

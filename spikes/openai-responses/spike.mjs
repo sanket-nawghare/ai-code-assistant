@@ -139,11 +139,12 @@ export async function* parseSse(chunks) {
 
   for await (const chunk of chunks) {
     buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
-    let boundary;
-    while ((boundary = buffer.search(/\r?\n\r?\n/)) !== -1) {
+    let boundary = buffer.search(/\r?\n\r?\n/);
+    while (boundary !== -1) {
       const block = buffer.slice(0, boundary);
       const separator = buffer.slice(boundary).match(/^\r?\n\r?\n/)?.[0] ?? "\n\n";
       buffer = buffer.slice(boundary + separator.length);
+      boundary = buffer.search(/\r?\n\r?\n/);
       const data = block
         .split(/\r?\n/)
         .filter((line) => line.startsWith("data:"))
