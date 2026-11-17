@@ -185,13 +185,28 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
-  examples/embedded-host: {}
+  examples/embedded-host:
+    dependencies:
+      '@ai-code-assistant/core':
+        specifier: workspace:^
+        version: link:../../packages/core
 
-  packages/cli: {}
+  packages/cli:
+    dependencies:
+      '@ai-code-assistant/core':
+        specifier: workspace:^
+        version: link:../core
+      '@ai-code-assistant/provider-gemini':
+        specifier: workspace:^
+        version: link:../provider-gemini
 
   packages/core: {}
 
-  packages/provider-gemini: {}
+  packages/provider-gemini:
+    dependencies:
+      '@ai-code-assistant/core':
+        specifier: workspace:^
+        version: link:../core
 
 packages:
 

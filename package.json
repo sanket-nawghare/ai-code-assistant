@@ -6,12 +6,14 @@
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "build": "tsc --build --pretty false",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build",
-    "format": "biome format --write packages examples tests package.json biome.json tsconfig.json tsconfig.base.json CONTRIBUTING.md",
-    "format:check": "biome format packages examples tests package.json biome.json tsconfig.json tsconfig.base.json CONTRIBUTING.md",
-    "lint": "biome lint packages examples tests spikes",
+    "architecture:check": "node scripts/check-dependency-boundaries.mjs",
+    "check": "npm run format:check && npm run lint && npm run architecture:check && npm run typecheck && npm test && npm run build && npm run exports:check",
+    "exports:check": "node scripts/check-package-exports.mjs",
+    "format": "biome format --write packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
+    "format:check": "biome format packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
+    "lint": "biome lint packages examples scripts tests spikes",
     "test": "node --test",
-    "typecheck": "tsc --build --pretty false --noEmit"
+    "typecheck": "tsc --project tsconfig.check.json --pretty false"
   },
   "engines": {
     "node": ">=24 <27",
