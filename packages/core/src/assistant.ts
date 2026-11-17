@@ -1,9 +1,12 @@
 import { normalizeError, SdkError } from "./errors.js";
 import { BoundedEventQueue } from "./event-queue.js";
+import { ApprovalStateMachine, createApprovalRequest } from "./approval.js";
 import type {
   AdapterOwnership,
   Assistant,
   AssistantOptions,
+  ApprovalDecision,
+  ApprovalResponseReceipt,
   CreateSessionInput,
   ProviderAdapter,
   ResourceLimits,
@@ -161,6 +164,7 @@ class FoundationRun implements RunHandle {
   readonly #input: StartRunInput;
   readonly #limits: ResourceLimits;
   readonly #eventQueue: BoundedEventQueue<RunEvent>;
+  readonly #approvals: ApprovalStateMachine;
   readonly #abortController = new AbortController();
   readonly #onSettled: () => void;
   #resolveResult!: (result: RunResult) => void;
@@ -169,6 +173,7 @@ class FoundationRun implements RunHandle {
   #omittedBytes = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #budgetError: SdkError | undefined;
+  #denialError: SdkError | undefined;
   #usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
   constructor(
@@ -184,6 +189,17 @@ class FoundationRun implements RunHandle {
     this.#limits = limits;
     this.#onSettled = onSettled;
     this.#eventQueue = new BoundedEventQueue(limits.eventQueueBytes);
+    this.#approvals = new ApprovalStateMachine((transition) => {
+      if (transition.outcome === "expired") {
+        this.#emitControl("approval.expired", {
+          requestId: transition.request.id,
+        });
+      }
+      this.#emitControl("approval.resolved", {
+        requestId: transition.request.id,
+        decision: transition.decision,
+      });
+    });
     this.events = this.#eventQueue;
     this.result = new Promise((resolve) => {
       this.#resolveResult = resolve;
@@ -206,6 +222,7 @@ class FoundationRun implements RunHandle {
 
   async cancel(reason?: string): Promise<void> {
     if (this.#settled) return;
+    this.#approvals.revokeAll();
     this.#abortController.abort(reason);
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const graceElapsed = new Promise<void>((resolve) => {
@@ -214,6 +231,13 @@ class FoundationRun implements RunHandle {
     await Promise.race([this.result, graceElapsed]);
     if (graceTimer !== undefined) clearTimeout(graceTimer);
     if (!this.#settled) this.#finish("cancelled", reason ?? "Run cancelled.");
+  }
+
+  respondToApproval(
+    requestId: string,
+    decision: ApprovalDecision,
+  ): Promise<ApprovalResponseReceipt> {
+    return this.#approvals.respond(requestId, decision);
   }
 
   async #execute(): Promise<void> {
@@ -237,6 +261,7 @@ class FoundationRun implements RunHandle {
         "RESOURCE_LIMIT_EXCEEDED",
         "Run elapsed-time budget was exceeded.",
       );
+      this.#approvals.revokeAll();
       this.#abortController.abort(this.#budgetError);
     }, this.#limits.elapsedMs);
 
@@ -269,12 +294,43 @@ class FoundationRun implements RunHandle {
               "RESOURCE_LIMIT_EXCEEDED",
               "Run token budget was exceeded.",
             );
+            this.#approvals.revokeAll();
             this.#abortController.abort(this.#budgetError);
           }
+        } else if (event.type === "approval.required") {
+          const request = await createApprovalRequest({
+            operationId: event.operationId,
+            sessionId: this.#sessionId,
+            runId: this.id,
+            kind: event.kind,
+            payload: event.payload,
+            expiresInMs: event.expiresInMs,
+          });
+          if (this.#abortController.signal.aborted) break;
+          const outcomePromise = this.#approvals.add(request);
+          this.#emitControl("approval.requested", request);
+          const outcome = await outcomePromise;
+          if (outcome === "denied") {
+            this.#denialError = new SdkError(
+              "APPROVAL_DENIED",
+              "Approval request was denied.",
+            );
+            break;
+          }
+          if (outcome === "expired") {
+            this.#denialError = new SdkError(
+              "APPROVAL_EXPIRED",
+              "Approval request expired.",
+            );
+            break;
+          }
+          if (outcome === "revoked") break;
         }
       }
       if (this.#budgetError !== undefined) {
         this.#finish("failed", this.#budgetError.message, this.#budgetError);
+      } else if (this.#denialError !== undefined) {
+        this.#finish("denied", this.#denialError.message, this.#denialError);
       } else if (this.#abortController.signal.aborted) {
         this.#finish("cancelled", "Run cancelled.");
       } else {
@@ -284,6 +340,8 @@ class FoundationRun implements RunHandle {
     } catch (error) {
       if (this.#budgetError !== undefined) {
         this.#finish("failed", this.#budgetError.message, this.#budgetError);
+      } else if (this.#denialError !== undefined) {
+        this.#finish("denied", this.#denialError.message, this.#denialError);
       } else if (this.#abortController.signal.aborted) {
         this.#finish("cancelled", "Run cancelled.");
       } else {
@@ -323,6 +381,12 @@ class FoundationRun implements RunHandle {
         error:
           result.error ??
           new SdkError("INTERNAL_ERROR", "Run failed.").toJSON(),
+      });
+    } else if (status === "denied") {
+      this.#emitControl("run.denied", {
+        error:
+          result.error ??
+          new SdkError("APPROVAL_DENIED", "Run denied.").toJSON(),
       });
     } else {
       this.#emitControl("run.cancelled", { reason: summary });

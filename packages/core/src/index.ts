@@ -7,6 +7,10 @@ export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
 export type {
   AdapterOwnership,
+  ApprovalDecision,
+  ApprovalKind,
+  ApprovalRequest,
+  ApprovalResponseReceipt,
   Assistant,
   AssistantOptions,
   CreateSessionInput,
@@ -22,6 +26,7 @@ export type {
   RunStatus,
   SerializedSdkError,
   Session,
+  SimulatedApprovalPayload,
   SdkErrorCode,
   StartRunInput,
   UsageSummary,

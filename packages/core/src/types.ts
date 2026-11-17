@@ -12,6 +12,10 @@ export type SdkErrorCode =
   | "PROVIDER_TIMEOUT"
   | "PROVIDER_UNAVAILABLE"
   | "PROVIDER_INVALID_RESPONSE"
+  | "APPROVAL_DENIED"
+  | "APPROVAL_EXPIRED"
+  | "APPROVAL_INVALID"
+  | "APPROVAL_ALREADY_RESOLVED"
   | "ADAPTER_FAILURE"
   | "INTERNAL_ERROR"
   | "CANCELLED";
@@ -44,6 +48,13 @@ export interface ProviderRequest {
 export type ProviderEvent =
   | { type: "text.delta"; text: string }
   | { type: "usage"; usage: Partial<UsageSummary> }
+  | {
+      type: "approval.required";
+      operationId: string;
+      kind: ApprovalKind;
+      payload: SimulatedApprovalPayload;
+      expiresInMs: number;
+    }
   | { type: "completed" };
 
 export interface DisposableAdapter {
@@ -77,6 +88,38 @@ export interface ResourceLimits {
 }
 
 export type Ownership = "borrowed" | "owned";
+
+export type ApprovalKind = "change.apply" | "command.execute";
+
+export type ApprovalDecision =
+  | { decision: "approve_once" }
+  | { decision: "deny"; reason?: string };
+
+export interface SimulatedApprovalPayload {
+  summary: string;
+  effect: Readonly<Record<string, string>>;
+}
+
+export interface ApprovalRequest {
+  schemaVersion: 1;
+  id: string;
+  operationId: string;
+  sessionId: string;
+  runId: string;
+  kind: ApprovalKind;
+  payloadDigest: string;
+  payload: SimulatedApprovalPayload;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface ApprovalResponseReceipt {
+  schemaVersion: 1;
+  requestId: string;
+  decision: ApprovalDecision["decision"];
+  resolvedAt: string;
+  duplicate: boolean;
+}
 
 export interface AdapterOwnership {
   provider: Ownership;
@@ -140,12 +183,22 @@ export type RunEvent =
   | EventBase<"message.delta", { text: string }>
   | EventBase<"message.completed", { text: string }>
   | EventBase<"usage.updated", UsageSummary>
+  | EventBase<"approval.requested", ApprovalRequest>
+  | EventBase<
+      "approval.resolved",
+      {
+        requestId: string;
+        decision: ApprovalDecision["decision"] | "expired" | "revoked";
+      }
+    >
+  | EventBase<"approval.expired", { requestId: string }>
   | EventBase<
       "output.truncated",
       { family: "message.delta" | "message.completed"; omittedBytes: number }
     >
   | EventBase<"run.completed", { summary: string }>
   | EventBase<"run.failed", { error: SerializedSdkError }>
+  | EventBase<"run.denied", { error: SerializedSdkError }>
   | EventBase<"run.cancelled", { reason?: string }>;
 
 export interface RunHandle {
@@ -153,6 +206,10 @@ export interface RunHandle {
   readonly events: AsyncIterable<RunEvent>;
   readonly result: Promise<RunResult>;
   cancel(reason?: string): Promise<void>;
+  respondToApproval(
+    requestId: string,
+    decision: ApprovalDecision,
+  ): Promise<ApprovalResponseReceipt>;
 }
 
 export interface Session extends AsyncDisposable {

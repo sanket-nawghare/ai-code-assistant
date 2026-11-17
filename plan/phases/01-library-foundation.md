@@ -17,7 +17,7 @@ Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../p
 - [x] **P01.B.1:** Implement assistant/session/run creation, validated configuration, one active run per session, and deterministic cleanup. Evidence: lifecycle tests cover side-effect-free construction, validation, delayed run start, overlap rejection, session close, and idempotent assistant disposal.
 - [x] **P01.B.2:** Implement ordered typed events, terminal results, structured errors, and bounded event delivery. Evidence: event tests verify contiguous ordering, one matching terminal event/result, single-consumer enforcement, structured failures, and slow-consumer truncation without blocking completion.
 - [x] **P01.B.3:** Implement cancellation, disposal, run budgets, and a deterministic fake provider with success/failure/slow-stream fixtures. Evidence: deterministic tests cover fake success/failure/slow behavior, bounded cancellation against an uncooperative provider, elapsed/token ceilings, tighter-only overrides, and borrowed/owned disposal semantics.
-- [ ] **P01.B.4:** Add an approval state-machine skeleton, initially exercised with simulated operations; enforce expiry, denial, and duplicate-response handling.
+- [x] **P01.B.4:** Add an approval state-machine skeleton, initially exercised with simulated operations; enforce expiry, denial, and duplicate-response handling. Evidence: approval tests verify core-generated immutable digests, approve-once, idempotent identical duplicates, conflicting responses, denial, expiry, unknown IDs, and cancellation revocation.
 - [ ] **P01.B.5:** Add optional store interfaces and an ephemeral implementation. Decide the local durable format before implementing saved sessions.
 
 ## 01.C — Add provider and host adapters
