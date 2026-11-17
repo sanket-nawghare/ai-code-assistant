@@ -18,7 +18,7 @@ Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../p
 - [x] **P01.B.2:** Implement ordered typed events, terminal results, structured errors, and bounded event delivery. Evidence: event tests verify contiguous ordering, one matching terminal event/result, single-consumer enforcement, structured failures, and slow-consumer truncation without blocking completion.
 - [x] **P01.B.3:** Implement cancellation, disposal, run budgets, and a deterministic fake provider with success/failure/slow-stream fixtures. Evidence: deterministic tests cover fake success/failure/slow behavior, bounded cancellation against an uncooperative provider, elapsed/token ceilings, tighter-only overrides, and borrowed/owned disposal semantics.
 - [x] **P01.B.4:** Add an approval state-machine skeleton, initially exercised with simulated operations; enforce expiry, denial, and duplicate-response handling. Evidence: approval tests verify core-generated immutable digests, approve-once, idempotent identical duplicates, conflicting responses, denial, expiry, unknown IDs, and cancellation revocation.
-- [ ] **P01.B.5:** Add optional store interfaces and an ephemeral implementation. Decide the local durable format before implementing saved sessions.
+- [x] **P01.B.5:** Add optional store interfaces and an ephemeral implementation. Decide the local durable format before implementing saved sessions. Evidence: store tests verify immutable contiguous records, filtered reads, reconciliation, deletion, disposal, and default assistant history; [ADR 0010](../../docs/decisions/0010-local-durable-session-format.md) selects the deferred durable format.
 
 ## 01.C — Add provider and host adapters
 

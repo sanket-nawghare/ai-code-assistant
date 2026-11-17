@@ -1,5 +1,6 @@
 import { normalizeError, SdkError } from "./errors.js";
 import { BoundedEventQueue } from "./event-queue.js";
+import { EphemeralSessionStore } from "./store.js";
 import { ApprovalStateMachine, createApprovalRequest } from "./approval.js";
 import type {
   AdapterOwnership,
@@ -14,6 +15,8 @@ import type {
   RunHandle,
   RunResult,
   Session,
+  SessionRecord,
+  SessionStore,
   StartRunInput,
   WorkspaceAdapter,
 } from "./types.js";
@@ -37,6 +40,7 @@ const DEFAULT_LIMITS: ResourceLimits = Object.freeze({
 const DEFAULT_OWNERSHIP: AdapterOwnership = Object.freeze({
   provider: "borrowed",
   workspace: "borrowed",
+  store: "borrowed",
 });
 
 function requireRecordOfStrings(
@@ -56,7 +60,10 @@ function requireRecordOfStrings(
   }
 }
 
-function requireAdapter(value: unknown, field: "provider" | "workspace"): void {
+function requireAdapter(
+  value: unknown,
+  field: "provider" | "workspace" | "store",
+): void {
   if (typeof value !== "object" || value === null) {
     throw new SdkError(
       "INVALID_CONFIGURATION",
@@ -65,7 +72,11 @@ function requireAdapter(value: unknown, field: "provider" | "workspace"): void {
   }
   const adapter = value as Record<string, unknown>;
   const requiredMethods =
-    field === "provider" ? ["capabilities", "stream"] : ["capabilities"];
+    field === "provider"
+      ? ["capabilities", "stream"]
+      : field === "store"
+        ? ["capabilities", "append", "read", "reconcile", "delete"]
+        : ["capabilities"];
   if (
     typeof adapter.kind !== "string" ||
     adapter.kind.length === 0 ||
@@ -87,6 +98,7 @@ function validateOptions(options: AssistantOptions): void {
   }
   requireAdapter(options.provider, "provider");
   requireAdapter(options.workspace, "workspace");
+  if (options.store !== undefined) requireAdapter(options.store, "store");
   if (
     Object.values(options.ownership ?? {}).some(
       (value) => value !== "borrowed" && value !== "owned",
@@ -437,10 +449,11 @@ class FoundationRun implements RunHandle {
 }
 
 class FoundationSession implements Session {
-  readonly id = globalThis.crypto.randomUUID();
+  readonly id: string;
   readonly workspaceId: string;
   readonly #provider: ProviderAdapter;
   readonly #limits: ResourceLimits;
+  readonly #store: SessionStore;
   readonly #onClosed: () => void;
   #activeRun: FoundationRun | undefined;
   #closed = false;
@@ -449,11 +462,15 @@ class FoundationSession implements Session {
     workspaceId: string,
     provider: ProviderAdapter,
     limits: ResourceLimits,
+    store: SessionStore,
     onClosed: () => void,
+    sessionId: string,
   ) {
+    this.id = sessionId;
     this.workspaceId = workspaceId;
     this.#provider = provider;
     this.#limits = limits;
+    this.#store = store;
     this.#onClosed = onClosed;
   }
 
@@ -489,13 +506,26 @@ class FoundationSession implements Session {
     return run;
   }
 
-  async *history(): AsyncIterable<never> {}
+  history(): AsyncIterable<SessionRecord> {
+    return this.#store.read({ sessionId: this.id });
+  }
 
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
-    await this.#activeRun?.cancel("Session closed.");
-    this.#onClosed();
+    try {
+      await this.#activeRun?.cancel("Session closed.");
+      await this.#store.append({
+        schemaVersion: 1,
+        sessionId: this.id,
+        sequence: 2,
+        timestamp: new Date().toISOString(),
+        type: "session.closed",
+        data: {},
+      });
+    } finally {
+      this.#onClosed();
+    }
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -506,6 +536,8 @@ class FoundationSession implements Session {
 class FoundationAssistant implements Assistant {
   readonly #provider: ProviderAdapter;
   readonly #workspace: WorkspaceAdapter;
+  readonly #store: SessionStore;
+  readonly #ownsInternalStore: boolean;
   readonly #limits: ResourceLimits;
   readonly #ownership: AdapterOwnership;
   readonly #sessions = new Set<FoundationSession>();
@@ -515,6 +547,8 @@ class FoundationAssistant implements Assistant {
   constructor(options: AssistantOptions) {
     this.#provider = options.provider;
     this.#workspace = options.workspace;
+    this.#store = options.store ?? new EphemeralSessionStore();
+    this.#ownsInternalStore = options.store === undefined;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits };
     this.#ownership = { ...DEFAULT_OWNERSHIP, ...options.ownership };
   }
@@ -534,13 +568,16 @@ class FoundationAssistant implements Assistant {
     }
     requireRecordOfStrings(input.metadata, "Session metadata");
 
-    const [providerCapabilities, workspaceCapabilities] = await Promise.all([
-      this.#provider.capabilities(),
-      this.#workspace.capabilities(input.workspaceId),
-    ]);
+    const [providerCapabilities, workspaceCapabilities, storeCapabilities] =
+      await Promise.all([
+        this.#provider.capabilities(),
+        this.#workspace.capabilities(input.workspaceId),
+        this.#store.capabilities(),
+      ]);
     if (
       providerCapabilities.contractVersion !== SDK_CONTRACT_VERSION ||
-      workspaceCapabilities.contractVersion !== SDK_CONTRACT_VERSION
+      workspaceCapabilities.contractVersion !== SDK_CONTRACT_VERSION ||
+      storeCapabilities.contractVersion !== SDK_CONTRACT_VERSION
     ) {
       throw new SdkError(
         "UNSUPPORTED_CAPABILITY",
@@ -548,12 +585,24 @@ class FoundationAssistant implements Assistant {
       );
     }
 
+    const sessionId = globalThis.crypto.randomUUID();
+    await this.#store.append({
+      schemaVersion: 1,
+      sessionId,
+      sequence: 1,
+      timestamp: new Date().toISOString(),
+      type: "session.created",
+      data: { workspaceId: input.workspaceId },
+    });
+
     let session: FoundationSession;
     session = new FoundationSession(
       input.workspaceId,
       this.#provider,
       this.#limits,
+      this.#store,
       () => this.#sessions.delete(session),
+      sessionId,
     );
     this.#sessions.add(session);
     return session;
@@ -576,11 +625,15 @@ class FoundationAssistant implements Assistant {
         .map((result) => result.reason),
     );
 
-    for (const [name, adapter] of [
-      ["workspace", this.#workspace],
-      ["provider", this.#provider],
+    for (const [name, adapter, internallyOwned] of [
+      ["store", this.#store, this.#ownsInternalStore],
+      ["workspace", this.#workspace, false],
+      ["provider", this.#provider, false],
     ] as const) {
-      if (this.#ownership[name] !== "owned" || adapter.dispose === undefined) {
+      if (
+        (!internallyOwned && this.#ownership[name] !== "owned") ||
+        adapter.dispose === undefined
+      ) {
         continue;
       }
       try {

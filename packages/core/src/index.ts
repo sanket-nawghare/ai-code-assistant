@@ -5,6 +5,7 @@ export {
 } from "./assistant.js";
 export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
+export { EphemeralSessionStore } from "./store.js";
 export type {
   AdapterOwnership,
   ApprovalDecision,
@@ -14,6 +15,9 @@ export type {
   Assistant,
   AssistantOptions,
   CreateSessionInput,
+  DeleteReceipt,
+  AppendReceipt,
+  JsonValue,
   Ownership,
   ProviderAdapter,
   ProviderCapabilities,
@@ -26,9 +30,16 @@ export type {
   RunStatus,
   SerializedSdkError,
   Session,
+  SessionRecord,
+  SessionStore,
   SimulatedApprovalPayload,
   SdkErrorCode,
   StartRunInput,
+  StoreCapabilities,
+  StoreDeleteRequest,
+  StoreReadRequest,
+  ReconcileRequest,
+  ReconcileReceipt,
   UsageSummary,
   WorkspaceAdapter,
   WorkspaceCapabilities,

@@ -16,6 +16,8 @@ export type SdkErrorCode =
   | "APPROVAL_EXPIRED"
   | "APPROVAL_INVALID"
   | "APPROVAL_ALREADY_RESOLVED"
+  | "STORE_CORRUPT"
+  | "STORE_VERSION_UNSUPPORTED"
   | "ADAPTER_FAILURE"
   | "INTERNAL_ERROR"
   | "CANCELLED";
@@ -74,6 +76,70 @@ export interface WorkspaceAdapter extends DisposableAdapter {
   capabilities(workspaceId: string): Promise<WorkspaceCapabilities>;
 }
 
+export type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue };
+
+export interface SessionRecord {
+  schemaVersion: 1;
+  sessionId: string;
+  sequence: number;
+  timestamp: string;
+  type: string;
+  data: Readonly<Record<string, JsonValue>>;
+}
+
+export interface StoreCapabilities {
+  contractVersion: 1;
+  durable: boolean;
+  supportsDelete: boolean;
+}
+
+export interface AppendReceipt {
+  schemaVersion: 1;
+  sessionId: string;
+  sequence: number;
+}
+
+export interface StoreReadRequest {
+  sessionId: string;
+  afterSequence?: number;
+}
+
+export interface ReconcileRequest {
+  sessionId: string;
+}
+
+export interface ReconcileReceipt {
+  schemaVersion: 1;
+  sessionId: string;
+  recordCount: number;
+  lastSequence: number;
+  repaired: boolean;
+}
+
+export interface StoreDeleteRequest {
+  sessionId: string;
+}
+
+export interface DeleteReceipt {
+  schemaVersion: 1;
+  sessionId: string;
+  deletedRecords: number;
+}
+
+export interface SessionStore extends DisposableAdapter {
+  capabilities(): Promise<StoreCapabilities>;
+  append(record: SessionRecord): Promise<AppendReceipt>;
+  read(request: StoreReadRequest): AsyncIterable<SessionRecord>;
+  reconcile(request: ReconcileRequest): Promise<ReconcileReceipt>;
+  delete(request: StoreDeleteRequest): Promise<DeleteReceipt>;
+}
+
 export interface ResourceLimits {
   elapsedMs: number;
   modelCalls: number;
@@ -124,11 +190,13 @@ export interface ApprovalResponseReceipt {
 export interface AdapterOwnership {
   provider: Ownership;
   workspace: Ownership;
+  store: Ownership;
 }
 
 export interface AssistantOptions {
   provider: ProviderAdapter;
   workspace: WorkspaceAdapter;
+  store?: SessionStore;
   limits?: Partial<ResourceLimits>;
   ownership?: Partial<AdapterOwnership>;
 }
@@ -216,7 +284,7 @@ export interface Session extends AsyncDisposable {
   readonly id: string;
   readonly workspaceId: string;
   start(input: StartRunInput): RunHandle;
-  history(): AsyncIterable<never>;
+  history(): AsyncIterable<SessionRecord>;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
