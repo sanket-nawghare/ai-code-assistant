@@ -19,7 +19,7 @@ function provider() {
     async capabilities() {
       return { contractVersion: 1, streaming: true };
     },
-    async *stream() {
+    stream() {
       throw new Error("recovery must not invoke the model provider");
     },
   };
