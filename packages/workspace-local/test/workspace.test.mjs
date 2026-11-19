@@ -4,6 +4,8 @@ import {
   mkdtemp,
   mkdir,
   readFile,
+  readdir,
+  stat,
   symlink,
   unlink,
   writeFile,
@@ -425,4 +427,69 @@ test("preflights every operation under a workspace write guard", async () => {
   blocked = false;
   release();
   await applying;
+});
+
+test("stages create, update, and delete operations with exact receipts and a journal", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "src", "delete.ts"), "remove me\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "journaled-apply",
+  });
+  const change = await proposal(workspace, [
+    { kind: "create", path: "src/new.ts", content: "created\n" },
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 2;\n",
+    },
+    { kind: "delete", path: "src/delete.ts" },
+  ]);
+
+  const receipt = await workspace.applyChange({ proposal: change });
+  assert.equal(receipt.status, "applied");
+  assert.equal(receipt.proposalId, change.id);
+  assert.equal(receipt.digest, change.digest);
+  assert.deepEqual(
+    receipt.operations.map((operation) => operation.kind),
+    ["create", "update", "delete"],
+  );
+  assert.equal(receipt.operations[0].beforeVersion, undefined);
+  assert.match(receipt.operations[0].afterVersion.value, /^[a-f0-9]{64}$/);
+  assert.match(receipt.operations[1].beforeVersion.value, /^[a-f0-9]{64}$/);
+  assert.match(receipt.operations[1].afterVersion.value, /^[a-f0-9]{64}$/);
+  assert.match(receipt.operations[2].beforeVersion.value, /^[a-f0-9]{64}$/);
+  assert.equal(receipt.operations[2].afterVersion, undefined);
+  assert.equal(
+    await readFile(join(root, "src", "new.ts"), "utf8"),
+    "created\n",
+  );
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 2;\n",
+  );
+  await assert.rejects(readFile(join(root, "src", "delete.ts"), "utf8"), {
+    code: "ENOENT",
+  });
+
+  const journalDirectory = join(root, ".ai-code-assistant", "change-journal");
+  assert.equal((await stat(journalDirectory)).mode & 0o777, 0o700);
+  const journalFiles = await readdir(journalDirectory);
+  assert.deepEqual(journalFiles, [`${change.digest}.json`]);
+  const journalPath = join(journalDirectory, journalFiles[0]);
+  assert.equal((await stat(journalPath)).mode & 0o777, 0o600);
+  const journal = JSON.parse(await readFile(journalPath, "utf8"));
+  assert.equal(journal.status, "applied");
+  assert.equal(journal.completed, 3);
+  assert.deepEqual(
+    journal.operations.map((operation) => operation.path),
+    ["src/new.ts", "src/index.ts", "src/delete.ts"],
+  );
+  assert.equal(
+    (await workspace.list()).entries.some(
+      (entry) =>
+        entry.eligible && entry.resource.path.startsWith(".ai-code-assistant"),
+    ),
+    false,
+  );
 });
