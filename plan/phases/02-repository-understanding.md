@@ -13,11 +13,11 @@ Deliverables: workspace adapter, read/search tools, context assembly, grounded a
 
 ## 02.B — Select and explain context
 
-- [ ] **P02.B.1:** Build query-driven context selection: discovery → search candidates → targeted reads → deduplication → bounded prompt assembly.
-- [ ] **P02.B.2:** Accept host context hints and versioned snapshots without editor-specific types. Treat snapshots as untrusted and disclose their origin.
-- [ ] **P02.B.3:** Budget tokens/bytes before provider requests and handle over-budget or missing context explicitly.
-- [ ] **P02.B.4:** Track provenance for selected snippets and produce file/range references. Revalidate or label stale references when the workspace changes.
-- [ ] **P02.B.5:** Implement the bounded model/tool loop with schema validation and read-only tool capability checks. Prevent repeated unproductive tool calls.
+- [x] **P02.B.1:** Build query-driven context selection: discovery → search candidates → targeted reads → deduplication → bounded prompt assembly. Evidence: deterministic context tests cover lexical and path ranking, targeted bounded ranges, range deduplication, prompt caps, missing evidence, and unsupported workspace capabilities.
+- [x] **P02.B.2:** Accept host context hints and versioned snapshots without editor-specific types. Treat snapshots as untrusted and disclose their origin. Evidence: host-neutral hint tests verify selected line ranges, opaque host versions, untrusted snapshot labeling, and prompt origin disclosure.
+- [x] **P02.B.3:** Budget tokens/bytes before provider requests and handle over-budget or missing context explicitly. Evidence: context and run tests verify pre-request byte/token estimates, bounded omissions, structured `CONTEXT_NOT_FOUND`, `CONTEXT_LIMIT_EXCEEDED`, and run-budget failures before provider invocation.
+- [x] **P02.B.4:** Track provenance for selected snippets and produce file/range references. Revalidate or label stale references when the workspace changes. Evidence: reference tests verify resource/range/origin/version provenance and label changed workspace content stale before returning the run result.
+- [x] **P02.B.5:** Implement the bounded model/tool loop with schema validation and read-only tool capability checks. Prevent repeated unproductive tool calls. Evidence: core loop tests verify advertised read-only tools, strict schemas, capability enforcement, model/tool/byte limits, duplicate-call rejection, grounded results, and Gemini tool declaration forwarding.
 
 ## 02.C — Complete the read-only user workflow
 
