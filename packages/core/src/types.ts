@@ -226,6 +226,26 @@ export interface ContextSelectionLimits {
   maxSnippets: number;
   maxSnippetLines: number;
   maxPromptCharacters: number;
+  maxBytes: number;
+  maxEstimatedTokens: number;
+}
+
+export type ContextOmissionReason =
+  | "snippet-count"
+  | "prompt-characters"
+  | "byte-budget"
+  | "token-budget";
+
+export interface ContextOmission {
+  resource: WorkspaceResourceReference;
+  reason: ContextOmissionReason;
+}
+
+export interface ContextBudgetSummary {
+  bytes: number;
+  estimatedTokens: number;
+  maxBytes: number;
+  maxEstimatedTokens: number;
 }
 
 export type HostContextOrigin =
@@ -282,6 +302,8 @@ export interface ContextSelectionResult {
   snippets: readonly SelectedContextSnippet[];
   prompt: string;
   truncated: boolean;
+  budget: ContextBudgetSummary;
+  omissions: readonly ContextOmission[];
 }
 
 export type JsonValue =

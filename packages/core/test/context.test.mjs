@@ -92,6 +92,8 @@ test("selects search evidence, ranks paths, deduplicates, and assembles a bounde
     ).size,
     2,
   );
+  assert.ok(result.budget.bytes <= result.budget.maxBytes);
+  assert.ok(result.budget.estimatedTokens <= result.budget.maxEstimatedTokens);
 });
 
 test("fails explicitly for missing context and missing capabilities", async () => {
@@ -150,4 +152,31 @@ test("accepts host-neutral snapshots and discloses their untrusted origin", asyn
   assert.equal(result.snippets[0].origin, "host-selection");
   assert.match(result.prompt, /trust=untrusted-host-snapshot/);
   assert.match(result.prompt, /const selected = true/);
+});
+
+test("rejects required host context that exceeds the pre-request budget", async () => {
+  const adapter = workspace({
+    "src/current.ts": "export const current = true;",
+  });
+  await assert.rejects(
+    selectWorkspaceContext({
+      workspace: adapter,
+      workspaceId: "fixture",
+      query: "current",
+      hints: [
+        {
+          resource: {
+            schemaVersion: 1,
+            workspaceId: "fixture",
+            path: "src/current.ts",
+          },
+          origin: "open-document",
+          snapshot: { version: "1", text: "x".repeat(200) },
+        },
+      ],
+      limits: { maxBytes: 64, maxEstimatedTokens: 16 },
+    }),
+    (error) =>
+      error instanceof SdkError && error.code === "CONTEXT_LIMIT_EXCEEDED",
+  );
 });

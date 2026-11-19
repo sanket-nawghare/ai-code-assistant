@@ -1,6 +1,7 @@
 import { SdkError } from "./errors.js";
 import type {
   ContextSelectionLimits,
+  ContextOmission,
   ContextSelectionRequest,
   ContextSelectionResult,
   HostContextHint,
@@ -16,6 +17,8 @@ const DEFAULT_LIMITS: ContextSelectionLimits = {
   maxSnippets: 12,
   maxSnippetLines: 16,
   maxPromptCharacters: 32_000,
+  maxBytes: 48_000,
+  maxEstimatedTokens: 12_000,
 };
 
 const STOP_WORDS = new Set([
@@ -99,6 +102,26 @@ function formatSnippet(snippet: SelectedContextSnippet): string {
   return `[${snippet.resource.path}:${snippet.startLine}-${snippet.endLine}; origin=${snippet.origin}${trust}]\n${numbered}`;
 }
 
+function byteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
+function estimatedTokens(value: string): number {
+  return Math.ceil(byteLength(value) / 4);
+}
+
+function budgetReason(
+  prompt: string,
+  limits: ContextSelectionLimits,
+  query: string,
+): ContextOmission["reason"] | undefined {
+  if (prompt.length > limits.maxPromptCharacters) return "prompt-characters";
+  if (byteLength(prompt) > limits.maxBytes) return "byte-budget";
+  if (estimatedTokens(`${query}\n\n${prompt}`) > limits.maxEstimatedTokens)
+    return "token-budget";
+  return undefined;
+}
+
 function validateHint(hint: HostContextHint, workspaceId: string): void {
   if (hint.resource.workspaceId !== workspaceId) {
     throw new SdkError(
@@ -167,6 +190,7 @@ export async function selectWorkspaceContext(
   const seenRanges = new Set<string>();
   let promptLength = 0;
   let truncated = discovery.truncated;
+  const omissions: ContextOmission[] = [];
 
   for (const hint of request.hints ?? []) {
     validateHint(hint, request.workspaceId);
@@ -217,13 +241,27 @@ export async function selectWorkspaceContext(
     if (seenRanges.has(rangeKey)) continue;
     const formatted = formatSnippet(snippet);
     const separatorLength = snippets.length === 0 ? 0 : 2;
-    if (
-      snippets.length >= limits.maxSnippets ||
-      promptLength + separatorLength + formatted.length >
-        limits.maxPromptCharacters
-    ) {
-      truncated = true;
-      continue;
+    if (snippets.length >= limits.maxSnippets) {
+      throw new SdkError(
+        "CONTEXT_LIMIT_EXCEEDED",
+        "Host context hints exceed the configured snippet count.",
+        { details: { limit: limits.maxSnippets } },
+      );
+    }
+    const prospectivePrompt = [...snippets.map(formatSnippet), formatted].join(
+      "\n\n",
+    );
+    const reason = budgetReason(prospectivePrompt, limits, query);
+    if (reason) {
+      throw new SdkError(
+        "CONTEXT_LIMIT_EXCEEDED",
+        `Host context hint exceeds the configured ${reason}.`,
+        {
+          userAction:
+            "Narrow the selected range or increase the context budget.",
+          details: { path: snippet.resource.path, reason },
+        },
+      );
     }
     snippets.push(snippet);
     seenRanges.add(rangeKey);
@@ -298,11 +336,13 @@ export async function selectWorkspaceContext(
     };
     const formatted = formatSnippet(snippet);
     const separatorLength = snippets.length === 0 ? 0 : 2;
-    if (
-      promptLength + separatorLength + formatted.length >
-      limits.maxPromptCharacters
-    ) {
+    const prospectivePrompt = [...snippets.map(formatSnippet), formatted].join(
+      "\n\n",
+    );
+    const reason = budgetReason(prospectivePrompt, limits, query);
+    if (reason) {
       truncated = true;
+      omissions.push({ resource: snippet.resource, reason });
       continue;
     }
     seenRanges.add(rangeKey);
@@ -310,6 +350,15 @@ export async function selectWorkspaceContext(
     promptLength += separatorLength + formatted.length;
   }
 
+  if (snippets.length === 0 && omissions.length > 0) {
+    throw new SdkError(
+      "CONTEXT_LIMIT_EXCEEDED",
+      "Relevant context was found but none fits the configured context budget.",
+      {
+        userAction: "Increase the context budget or ask a narrower question.",
+      },
+    );
+  }
   if (snippets.length === 0) {
     throw new SdkError(
       "CONTEXT_NOT_FOUND",
@@ -320,11 +369,20 @@ export async function selectWorkspaceContext(
     );
   }
 
+  const prompt = snippets.map(formatSnippet).join("\n\n");
+  const inputForEstimate = `${query}\n\n${prompt}`;
   return {
     schemaVersion: 1,
     query,
     snippets,
-    prompt: snippets.map(formatSnippet).join("\n\n"),
+    prompt,
     truncated,
+    budget: {
+      bytes: byteLength(prompt),
+      estimatedTokens: estimatedTokens(inputForEstimate),
+      maxBytes: limits.maxBytes,
+      maxEstimatedTokens: limits.maxEstimatedTokens,
+    },
+    omissions,
   };
 }
