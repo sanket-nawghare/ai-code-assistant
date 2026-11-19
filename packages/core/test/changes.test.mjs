@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildChangeProposal,
   createChangeProposal,
+  generateUnifiedDiff,
   SdkError,
   validateChangeOperations,
 } from "../dist/index.js";
@@ -11,6 +13,51 @@ const resource = (path) => ({
   schemaVersion: 1,
   workspaceId: "workspace",
   path,
+});
+
+test("generates reviewable actual-content diffs for create, update, and delete", () => {
+  assert.match(
+    generateUnifiedDiff("a.ts", "one\ntwo\nthree\n", "one\nchanged\nthree\n"),
+    /--- a\/a\.ts\n\+\+\+ b\/a\.ts[\s\S]*-two\n\+changed/,
+  );
+  assert.match(
+    generateUnifiedDiff("new.ts", null, "created\n"),
+    /--- \/dev\/null/,
+  );
+  assert.match(
+    generateUnifiedDiff("old.ts", "removed\n", null),
+    /\+\+\+ \/dev\/null/,
+  );
+});
+
+test("preserves CRLF and caller-preserved mixed endings in proposed content", async () => {
+  const crlf = "first\r\nold\r\nlast\r\n";
+  const mixed = "first\r\nold\nlast\r\n";
+  const proposal = await buildChangeProposal({
+    schemaVersion: 1,
+    workspaceId: "workspace",
+    rationale: "Preserve line endings.",
+    operations: [
+      {
+        schemaVersion: 1,
+        kind: "update",
+        resource: resource("crlf.ts"),
+        baseVersion: version,
+        content: "first\nnew\nlast\n",
+      },
+      {
+        schemaVersion: 1,
+        kind: "update",
+        resource: resource("mixed.ts"),
+        baseVersion: version,
+        content: mixed.replace("old", "new"),
+      },
+    ],
+    baseContents: { "crlf.ts": crlf, "mixed.ts": mixed },
+  });
+  assert.equal(proposal.operations[0].content, "first\r\nnew\r\nlast\r\n");
+  assert.equal(proposal.operations[1].content, "first\r\nnew\nlast\r\n");
+  assert.match(proposal.diffs[0].unified, /-old\n\+new/);
 });
 const version = {
   schemaVersion: 1,

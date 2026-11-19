@@ -7,7 +7,9 @@ export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
 export { EphemeralSessionStore } from "./store.js";
 export {
+  buildChangeProposal,
   createChangeProposal,
+  generateUnifiedDiff,
   validateChangeOperations,
 } from "./changes.js";
 export {

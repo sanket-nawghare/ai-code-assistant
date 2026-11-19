@@ -20,6 +20,109 @@ function canonicalize(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function lines(value: string): string[] {
+  const result = value.split(/\r\n|\n|\r/);
+  if (result.at(-1) === "") result.pop();
+  return result;
+}
+
+function normalizedForBase(base: string, proposed: string): string {
+  const withoutCrLf = base.replaceAll("\r\n", "");
+  const hasCrLf = base.includes("\r\n");
+  const hasBareLf = withoutCrLf.includes("\n");
+  const hasBareCr = withoutCrLf.includes("\r");
+  if (hasCrLf && !hasBareLf && !hasBareCr)
+    return proposed
+      .replaceAll("\r\n", "\n")
+      .replaceAll("\r", "\n")
+      .replaceAll("\n", "\r\n");
+  if (!hasCrLf && hasBareLf && !hasBareCr)
+    return proposed.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  return proposed;
+}
+
+export function generateUnifiedDiff(
+  path: string,
+  before: string | null,
+  after: string | null,
+): string {
+  const oldLines = lines(before ?? "");
+  const newLines = lines(after ?? "");
+  let prefix = 0;
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  )
+    prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - suffix - 1] ===
+      newLines[newLines.length - suffix - 1]
+  )
+    suffix += 1;
+  const contextStart = Math.max(0, prefix - 3);
+  const oldEnd = Math.min(oldLines.length, oldLines.length - suffix + 3);
+  const newEnd = Math.min(newLines.length, newLines.length - suffix + 3);
+  const oldCount = oldEnd - contextStart;
+  const newCount = newEnd - contextStart;
+  const body: string[] = [];
+  for (let index = contextStart; index < prefix; index += 1)
+    body.push(` ${oldLines[index] ?? ""}`);
+  for (let index = prefix; index < oldLines.length - suffix; index += 1)
+    body.push(`-${oldLines[index] ?? ""}`);
+  for (let index = prefix; index < newLines.length - suffix; index += 1)
+    body.push(`+${newLines[index] ?? ""}`);
+  for (let index = oldLines.length - suffix; index < oldEnd; index += 1)
+    body.push(` ${oldLines[index] ?? ""}`);
+  const oldName = before === null ? "/dev/null" : `a/${path}`;
+  const newName = after === null ? "/dev/null" : `b/${path}`;
+  return [
+    `--- ${oldName}`,
+    `+++ ${newName}`,
+    `@@ -${contextStart + 1},${oldCount} +${contextStart + 1},${newCount} @@`,
+    ...body,
+    "",
+  ].join("\n");
+}
+
+export async function buildChangeProposal(
+  validated: ValidatedChangeOperations,
+): Promise<ChangeProposal> {
+  const operations = validated.operations.map((operation): ChangeOperation => {
+    if (operation.kind !== "update") return operation;
+    const base = validated.baseContents[operation.resource.path];
+    if (base === undefined)
+      throw new SdkError(
+        "CHANGE_INVALID",
+        "Update operation is missing base content.",
+      );
+    return {
+      ...operation,
+      content: normalizedForBase(base, operation.content),
+    };
+  });
+  const diffs = operations.map((operation) => {
+    const base = validated.baseContents[operation.resource.path] ?? null;
+    return {
+      resource: operation.resource,
+      unified: generateUnifiedDiff(
+        operation.resource.path,
+        operation.kind === "create" ? null : base,
+        operation.kind === "delete" ? null : operation.content,
+      ),
+    };
+  });
+  return createChangeProposal({
+    workspaceId: validated.workspaceId,
+    rationale: validated.rationale,
+    operations,
+    diffs,
+  });
+}
+
 const DEFAULT_MAX_OPERATIONS = 20;
 const DEFAULT_MAX_CONTENT_BYTES = 1_048_576;
 
