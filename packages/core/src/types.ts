@@ -228,16 +228,43 @@ export interface ContextSelectionLimits {
   maxPromptCharacters: number;
 }
 
-export type ContextSnippetOrigin = "lexical-search" | "path-discovery";
+export type HostContextOrigin =
+  | "selection"
+  | "open-document"
+  | "diagnostic"
+  | "host";
+
+export interface HostContextSnapshot {
+  text: string;
+  version: string;
+}
+
+export interface HostContextHint {
+  resource: WorkspaceResourceReference;
+  startLine?: number;
+  endLine?: number;
+  origin: HostContextOrigin;
+  snapshot?: HostContextSnapshot;
+}
+
+export type ContextSnippetOrigin =
+  | "lexical-search"
+  | "path-discovery"
+  | `host-${HostContextOrigin}`;
+
+export type ContextContentVersion =
+  | { kind: "workspace"; value: WorkspaceFileVersion }
+  | { kind: "host-snapshot"; value: string };
 
 export interface SelectedContextSnippet {
   schemaVersion: 1;
   resource: WorkspaceResourceReference;
-  version: WorkspaceFileVersion;
+  version: ContextContentVersion;
   startLine: number;
   endLine: number;
   lines: readonly string[];
   origin: ContextSnippetOrigin;
+  untrusted: boolean;
   score: number;
 }
 
@@ -245,6 +272,7 @@ export interface ContextSelectionRequest {
   workspace: WorkspaceAdapter;
   workspaceId: string;
   query: string;
+  hints?: readonly HostContextHint[];
   limits?: Partial<ContextSelectionLimits>;
 }
 

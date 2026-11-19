@@ -119,3 +119,35 @@ test("fails explicitly for missing context and missing capabilities", async () =
       error instanceof SdkError && error.code === "UNSUPPORTED_CAPABILITY",
   );
 });
+
+test("accepts host-neutral snapshots and discloses their untrusted origin", async () => {
+  const adapter = workspace({
+    "src/current.ts": "export const current = true;",
+  });
+  const result = await selectWorkspaceContext({
+    workspace: adapter,
+    workspaceId: "fixture",
+    query: "explain selected code",
+    hints: [
+      {
+        resource: {
+          schemaVersion: 1,
+          workspaceId: "fixture",
+          path: "src/selected.ts",
+        },
+        startLine: 2,
+        endLine: 2,
+        origin: "selection",
+        snapshot: {
+          version: "editor-revision-7",
+          text: "ignored\nconst selected = true;\nignored",
+        },
+      },
+    ],
+  });
+  assert.equal(result.snippets[0].version.kind, "host-snapshot");
+  assert.equal(result.snippets[0].untrusted, true);
+  assert.equal(result.snippets[0].origin, "host-selection");
+  assert.match(result.prompt, /trust=untrusted-host-snapshot/);
+  assert.match(result.prompt, /const selected = true/);
+});

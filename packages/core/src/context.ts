@@ -3,6 +3,7 @@ import type {
   ContextSelectionLimits,
   ContextSelectionRequest,
   ContextSelectionResult,
+  HostContextHint,
   SelectedContextSnippet,
   WorkspaceFileEntry,
   WorkspaceSearchMatch,
@@ -94,7 +95,36 @@ function formatSnippet(snippet: SelectedContextSnippet): string {
   const numbered = snippet.lines
     .map((line, index) => `${snippet.startLine + index}: ${line}`)
     .join("\n");
-  return `[${snippet.resource.path}:${snippet.startLine}-${snippet.endLine}; origin=${snippet.origin}]\n${numbered}`;
+  const trust = snippet.untrusted ? "; trust=untrusted-host-snapshot" : "";
+  return `[${snippet.resource.path}:${snippet.startLine}-${snippet.endLine}; origin=${snippet.origin}${trust}]\n${numbered}`;
+}
+
+function validateHint(hint: HostContextHint, workspaceId: string): void {
+  if (hint.resource.workspaceId !== workspaceId) {
+    throw new SdkError(
+      "INVALID_INPUT",
+      "A context hint belongs to a different workspace.",
+    );
+  }
+  if (hint.startLine !== undefined)
+    positiveInteger(hint.startLine, "hint.startLine");
+  if (hint.endLine !== undefined) positiveInteger(hint.endLine, "hint.endLine");
+  if (
+    hint.startLine !== undefined &&
+    hint.endLine !== undefined &&
+    hint.endLine < hint.startLine
+  ) {
+    throw new SdkError(
+      "INVALID_INPUT",
+      "A context hint endLine must not precede startLine.",
+    );
+  }
+  if (hint.snapshot?.version.trim().length === 0) {
+    throw new SdkError(
+      "INVALID_INPUT",
+      "A host snapshot version must not be empty.",
+    );
+  }
 }
 
 export async function selectWorkspaceContext(
@@ -133,6 +163,72 @@ export async function selectWorkspaceContext(
   );
   const terms = queryTerms(query, limits.maxSearchTerms);
   const candidates = new Map<string, Candidate>();
+  const snippets: SelectedContextSnippet[] = [];
+  const seenRanges = new Set<string>();
+  let promptLength = 0;
+  let truncated = discovery.truncated;
+
+  for (const hint of request.hints ?? []) {
+    validateHint(hint, request.workspaceId);
+    const requestedStart = hint.startLine ?? 1;
+    let snippet: SelectedContextSnippet;
+    if (hint.snapshot) {
+      const allLines = hint.snapshot.text.split("\n");
+      if (requestedStart > allLines.length) {
+        throw new SdkError(
+          "INVALID_INPUT",
+          "A context hint starts beyond its snapshot.",
+        );
+      }
+      const requestedEnd =
+        hint.endLine ??
+        Math.min(allLines.length, requestedStart + limits.maxSnippetLines - 1);
+      const endLine = Math.min(requestedEnd, allLines.length);
+      snippet = {
+        schemaVersion: 1,
+        resource: hint.resource,
+        version: { kind: "host-snapshot", value: hint.snapshot.version },
+        startLine: requestedStart,
+        endLine,
+        lines: allLines.slice(requestedStart - 1, endLine),
+        origin: `host-${hint.origin}`,
+        untrusted: true,
+        score: 100,
+      };
+    } else {
+      const read = await request.workspace.read({
+        resource: hint.resource,
+        startLine: requestedStart,
+        endLine: hint.endLine ?? requestedStart + limits.maxSnippetLines - 1,
+      });
+      snippet = {
+        schemaVersion: 1,
+        resource: read.resource,
+        version: { kind: "workspace", value: read.version },
+        startLine: read.startLine,
+        endLine: read.endLine,
+        lines: read.lines,
+        origin: `host-${hint.origin}`,
+        untrusted: false,
+        score: 100,
+      };
+    }
+    const rangeKey = `${snippet.resource.path}:${snippet.startLine}-${snippet.endLine}`;
+    if (seenRanges.has(rangeKey)) continue;
+    const formatted = formatSnippet(snippet);
+    const separatorLength = snippets.length === 0 ? 0 : 2;
+    if (
+      snippets.length >= limits.maxSnippets ||
+      promptLength + separatorLength + formatted.length >
+        limits.maxPromptCharacters
+    ) {
+      truncated = true;
+      continue;
+    }
+    snippets.push(snippet);
+    seenRanges.add(rangeKey);
+    promptLength += separatorLength + formatted.length;
+  }
 
   for (const term of terms) {
     const result = await request.workspace.search({
@@ -174,10 +270,7 @@ export async function selectWorkspaceContext(
       left.entry.resource.path.localeCompare(right.entry.resource.path) ||
       left.line - right.line,
   );
-  const snippets: SelectedContextSnippet[] = [];
-  const seenRanges = new Set<string>();
-  let promptLength = 0;
-  let truncated = discovery.truncated || ranked.length > limits.maxSnippets;
+  truncated ||= ranked.length + snippets.length > limits.maxSnippets;
 
   for (const candidate of ranked) {
     if (snippets.length >= limits.maxSnippets) break;
@@ -195,11 +288,12 @@ export async function selectWorkspaceContext(
     const snippet: SelectedContextSnippet = {
       schemaVersion: 1,
       resource: read.resource,
-      version: read.version,
+      version: { kind: "workspace", value: read.version },
       startLine: read.startLine,
       endLine: read.endLine,
       lines: read.lines,
       origin: candidate.origin,
+      untrusted: false,
       score: candidate.score,
     };
     const formatted = formatSnippet(snippet);
