@@ -30,18 +30,24 @@ const STOP_WORDS = new Set([
   "at",
   "be",
   "by",
+  "belongs",
+  "explain",
+  "find",
   "for",
   "from",
   "how",
   "in",
   "is",
   "it",
+  "locate",
   "of",
   "on",
   "or",
+  "summarize",
   "the",
   "this",
   "to",
+  "trace",
   "what",
   "when",
   "where",
@@ -75,11 +81,20 @@ function resolveLimits(
 }
 
 function queryTerms(query: string, maximum: number): readonly string[] {
-  const terms = query.toLowerCase().match(/[a-z0-9_$.-]{2,}/g) ?? [];
-  return [...new Set(terms.filter((term) => !STOP_WORDS.has(term)))].slice(
-    0,
-    maximum,
-  );
+  const terms = (query.toLowerCase().match(/[a-z0-9_$.-]{2,}/g) ?? [])
+    .map((term) => term.replace(/^[._$-]+|[._$-]+$/g, ""))
+    .filter((term) => term.length >= 2 && !STOP_WORDS.has(term));
+  const expanded = new Set(terms);
+  if (
+    terms.some((term) =>
+      /^(?:exclude|excluded|excludes|excluding|exclusion|exclusions)$/.test(
+        term,
+      ),
+    )
+  ) {
+    expanded.add(".gitignore");
+  }
+  return [...expanded].slice(0, maximum);
 }
 
 function pathScore(path: string, terms: readonly string[]): number {
