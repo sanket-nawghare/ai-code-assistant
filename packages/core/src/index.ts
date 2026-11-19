@@ -1,2 +1,47 @@
-export const SDK_CONTRACT_VERSION = 1 as const;
-export const RUN_EVENT_SCHEMA_VERSION = 1 as const;
+export {
+  SDK_CONTRACT_VERSION,
+  RUN_EVENT_SCHEMA_VERSION,
+  createAssistant,
+} from "./assistant.js";
+export { SdkError } from "./errors.js";
+export { DeterministicFakeProvider } from "./fake-provider.js";
+export { EphemeralSessionStore } from "./store.js";
+export type {
+  AdapterOwnership,
+  ApprovalDecision,
+  ApprovalKind,
+  ApprovalRequest,
+  ApprovalResponseReceipt,
+  Assistant,
+  AssistantOptions,
+  CreateSessionInput,
+  DeleteReceipt,
+  AppendReceipt,
+  JsonValue,
+  Ownership,
+  ProviderAdapter,
+  ProviderCapabilities,
+  ProviderEvent,
+  ProviderRequest,
+  ResourceLimits,
+  RunEvent,
+  RunHandle,
+  RunResult,
+  RunStatus,
+  SerializedSdkError,
+  Session,
+  SessionRecord,
+  SessionStore,
+  SimulatedApprovalPayload,
+  SdkErrorCode,
+  StartRunInput,
+  StoreCapabilities,
+  StoreDeleteRequest,
+  StoreReadRequest,
+  ReconcileRequest,
+  ReconcileReceipt,
+  UsageSummary,
+  WorkspaceAdapter,
+  WorkspaceCapabilities,
+} from "./types.js";
+export type { FakeProviderFixture } from "./fake-provider.js";

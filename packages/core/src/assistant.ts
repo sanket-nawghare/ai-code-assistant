@@ -1,0 +1,663 @@
+import { normalizeError, SdkError } from "./errors.js";
+import { BoundedEventQueue } from "./event-queue.js";
+import { EphemeralSessionStore } from "./store.js";
+import { ApprovalStateMachine, createApprovalRequest } from "./approval.js";
+import type {
+  AdapterOwnership,
+  Assistant,
+  AssistantOptions,
+  ApprovalDecision,
+  ApprovalResponseReceipt,
+  CreateSessionInput,
+  ProviderAdapter,
+  ResourceLimits,
+  RunEvent,
+  RunHandle,
+  RunResult,
+  Session,
+  SessionRecord,
+  SessionStore,
+  StartRunInput,
+  WorkspaceAdapter,
+} from "./types.js";
+
+export const SDK_CONTRACT_VERSION = 1 as const;
+export const RUN_EVENT_SCHEMA_VERSION = 1 as const;
+
+const DEFAULT_LIMITS: ResourceLimits = Object.freeze({
+  elapsedMs: 60_000,
+  modelCalls: 1,
+  toolCalls: 0,
+  inputTokens: 100_000,
+  outputTokens: 8_192,
+  bytesRead: 0,
+  cancellationGraceMs: 1_000,
+  eventQueueBytes: 64 * 1_024,
+  commandOutputBytes: 0,
+  repairAttempts: 0,
+});
+
+const DEFAULT_OWNERSHIP: AdapterOwnership = Object.freeze({
+  provider: "borrowed",
+  workspace: "borrowed",
+  store: "borrowed",
+});
+
+function requireRecordOfStrings(
+  value: Readonly<Record<string, string>> | undefined,
+  field: string,
+): void {
+  if (value === undefined) return;
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Object.values(value).some((entry) => typeof entry !== "string")
+  ) {
+    throw new SdkError(
+      "INVALID_INPUT",
+      `${field} must contain only string values.`,
+    );
+  }
+}
+
+function requireAdapter(
+  value: unknown,
+  field: "provider" | "workspace" | "store",
+): void {
+  if (typeof value !== "object" || value === null) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      `${field} adapter is required.`,
+    );
+  }
+  const adapter = value as Record<string, unknown>;
+  const requiredMethods =
+    field === "provider"
+      ? ["capabilities", "stream"]
+      : field === "store"
+        ? ["capabilities", "append", "read", "reconcile", "delete"]
+        : ["capabilities"];
+  if (
+    typeof adapter.kind !== "string" ||
+    adapter.kind.length === 0 ||
+    requiredMethods.some((method) => typeof adapter[method] !== "function")
+  ) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      `${field} adapter does not implement the required contract.`,
+    );
+  }
+}
+
+function validateOptions(options: AssistantOptions): void {
+  if (typeof options !== "object" || options === null) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "Assistant options are required.",
+    );
+  }
+  requireAdapter(options.provider, "provider");
+  requireAdapter(options.workspace, "workspace");
+  if (options.store !== undefined) requireAdapter(options.store, "store");
+  if (
+    Object.values(options.ownership ?? {}).some(
+      (value) => value !== "borrowed" && value !== "owned",
+    )
+  ) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "Adapter ownership must be borrowed or owned.",
+    );
+  }
+  for (const [name, ownership] of Object.entries(options.ownership ?? {})) {
+    if (ownership !== "borrowed" && ownership !== "owned") {
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        `${name} ownership must be borrowed or owned.`,
+      );
+    }
+  }
+
+  for (const [name, value, allowZero] of [
+    ["elapsedMs", options.limits?.elapsedMs, false],
+    ["modelCalls", options.limits?.modelCalls, true],
+    ["toolCalls", options.limits?.toolCalls, true],
+    ["inputTokens", options.limits?.inputTokens, true],
+    ["outputTokens", options.limits?.outputTokens, true],
+    ["bytesRead", options.limits?.bytesRead, true],
+    ["cancellationGraceMs", options.limits?.cancellationGraceMs, true],
+    ["eventQueueBytes", options.limits?.eventQueueBytes, false],
+    ["commandOutputBytes", options.limits?.commandOutputBytes, true],
+    ["repairAttempts", options.limits?.repairAttempts, true],
+  ] as const) {
+    if (
+      value !== undefined &&
+      (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1))
+    ) {
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        `${name} must be a ${allowZero ? "non-negative" : "positive"} safe integer.`,
+      );
+    }
+  }
+}
+
+function resolveRunLimits(
+  maximum: ResourceLimits,
+  override: Partial<ResourceLimits> | undefined,
+): ResourceLimits {
+  if (override === undefined) return maximum;
+  for (const [name, value] of Object.entries(override) as [
+    keyof ResourceLimits,
+    number,
+  ][]) {
+    const minimum = name === "elapsedMs" || name === "eventQueueBytes" ? 1 : 0;
+    if (
+      !Number.isSafeInteger(value) ||
+      value < minimum ||
+      value > maximum[name]
+    ) {
+      throw new SdkError(
+        "INVALID_INPUT",
+        `Run limit ${name} must be a valid value no broader than the assistant limit.`,
+      );
+    }
+  }
+  return { ...maximum, ...override };
+}
+
+class FoundationRun implements RunHandle {
+  readonly id = globalThis.crypto.randomUUID();
+  readonly events: AsyncIterable<RunEvent>;
+  readonly result: Promise<RunResult>;
+
+  readonly #sessionId: string;
+  readonly #provider: ProviderAdapter;
+  readonly #input: StartRunInput;
+  readonly #limits: ResourceLimits;
+  readonly #eventQueue: BoundedEventQueue<RunEvent>;
+  readonly #approvals: ApprovalStateMachine;
+  readonly #abortController = new AbortController();
+  readonly #onSettled: () => void;
+  #resolveResult!: (result: RunResult) => void;
+  #settled = false;
+  #sequence = 0;
+  #omittedBytes = 0;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #budgetError: SdkError | undefined;
+  #denialError: SdkError | undefined;
+  #usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+
+  constructor(
+    sessionId: string,
+    provider: ProviderAdapter,
+    input: StartRunInput,
+    limits: ResourceLimits,
+    onSettled: () => void,
+  ) {
+    this.#sessionId = sessionId;
+    this.#provider = provider;
+    this.#input = input;
+    this.#limits = limits;
+    this.#onSettled = onSettled;
+    this.#eventQueue = new BoundedEventQueue(limits.eventQueueBytes);
+    this.#approvals = new ApprovalStateMachine((transition) => {
+      if (transition.outcome === "expired") {
+        this.#emitControl("approval.expired", {
+          requestId: transition.request.id,
+        });
+      }
+      this.#emitControl("approval.resolved", {
+        requestId: transition.request.id,
+        decision: transition.decision,
+      });
+    });
+    this.events = this.#eventQueue;
+    this.result = new Promise((resolve) => {
+      this.#resolveResult = resolve;
+    });
+
+    if (input.signal !== undefined) {
+      if (input.signal.aborted)
+        this.#abortController.abort(input.signal.reason);
+      else {
+        input.signal.addEventListener(
+          "abort",
+          () => this.#abortController.abort(input.signal?.reason),
+          { once: true },
+        );
+      }
+    }
+    this.#emitControl("run.started", {});
+    queueMicrotask(() => void this.#execute());
+  }
+
+  async cancel(reason?: string): Promise<void> {
+    if (this.#settled) return;
+    this.#approvals.revokeAll();
+    this.#abortController.abort(reason);
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    const graceElapsed = new Promise<void>((resolve) => {
+      graceTimer = setTimeout(resolve, this.#limits.cancellationGraceMs);
+    });
+    await Promise.race([this.result, graceElapsed]);
+    if (graceTimer !== undefined) clearTimeout(graceTimer);
+    if (!this.#settled) this.#finish("cancelled", reason ?? "Run cancelled.");
+  }
+
+  respondToApproval(
+    requestId: string,
+    decision: ApprovalDecision,
+  ): Promise<ApprovalResponseReceipt> {
+    return this.#approvals.respond(requestId, decision);
+  }
+
+  async #execute(): Promise<void> {
+    if (this.#abortController.signal.aborted) {
+      this.#finish("cancelled", "Run cancelled before provider invocation.");
+      return;
+    }
+    if (this.#limits.modelCalls < 1) {
+      this.#finish(
+        "failed",
+        "Run model-call budget is exhausted.",
+        new SdkError(
+          "RESOURCE_LIMIT_EXCEEDED",
+          "Run model-call budget is exhausted.",
+        ),
+      );
+      return;
+    }
+    this.#timer = setTimeout(() => {
+      this.#budgetError = new SdkError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        "Run elapsed-time budget was exceeded.",
+      );
+      this.#approvals.revokeAll();
+      this.#abortController.abort(this.#budgetError);
+    }, this.#limits.elapsedMs);
+
+    let output = "";
+    try {
+      for await (const event of this.#provider.stream(
+        {
+          sessionId: this.#sessionId,
+          runId: this.id,
+          input: this.#input.input,
+        },
+        this.#abortController.signal,
+      )) {
+        if (this.#abortController.signal.aborted) break;
+        if (event.type === "text.delta") {
+          output += event.text;
+          this.#emitData("message.delta", { text: event.text });
+        } else if (event.type === "usage") {
+          this.#usage = {
+            inputTokens: event.usage.inputTokens ?? this.#usage.inputTokens,
+            outputTokens: event.usage.outputTokens ?? this.#usage.outputTokens,
+            totalTokens: event.usage.totalTokens ?? this.#usage.totalTokens,
+          };
+          this.#emitControl("usage.updated", { ...this.#usage });
+          if (
+            this.#usage.inputTokens > this.#limits.inputTokens ||
+            this.#usage.outputTokens > this.#limits.outputTokens
+          ) {
+            this.#budgetError = new SdkError(
+              "RESOURCE_LIMIT_EXCEEDED",
+              "Run token budget was exceeded.",
+            );
+            this.#approvals.revokeAll();
+            this.#abortController.abort(this.#budgetError);
+          }
+        } else if (event.type === "approval.required") {
+          const request = await createApprovalRequest({
+            operationId: event.operationId,
+            sessionId: this.#sessionId,
+            runId: this.id,
+            kind: event.kind,
+            payload: event.payload,
+            expiresInMs: event.expiresInMs,
+          });
+          if (this.#abortController.signal.aborted) break;
+          const outcomePromise = this.#approvals.add(request);
+          this.#emitControl("approval.requested", request);
+          const outcome = await outcomePromise;
+          if (outcome === "denied") {
+            this.#denialError = new SdkError(
+              "APPROVAL_DENIED",
+              "Approval request was denied.",
+            );
+            break;
+          }
+          if (outcome === "expired") {
+            this.#denialError = new SdkError(
+              "APPROVAL_EXPIRED",
+              "Approval request expired.",
+            );
+            break;
+          }
+          if (outcome === "revoked") break;
+        }
+      }
+      if (this.#budgetError !== undefined) {
+        this.#finish("failed", this.#budgetError.message, this.#budgetError);
+      } else if (this.#denialError !== undefined) {
+        this.#finish("denied", this.#denialError.message, this.#denialError);
+      } else if (this.#abortController.signal.aborted) {
+        this.#finish("cancelled", "Run cancelled.");
+      } else {
+        this.#emitData("message.completed", { text: output });
+        this.#finish("completed", output);
+      }
+    } catch (error) {
+      if (this.#budgetError !== undefined) {
+        this.#finish("failed", this.#budgetError.message, this.#budgetError);
+      } else if (this.#denialError !== undefined) {
+        this.#finish("denied", this.#denialError.message, this.#denialError);
+      } else if (this.#abortController.signal.aborted) {
+        this.#finish("cancelled", "Run cancelled.");
+      } else {
+        const sdkError = normalizeError(error);
+        this.#finish("failed", sdkError.message, sdkError);
+      }
+    }
+  }
+
+  #finish(
+    status: RunResult["status"],
+    summary: string,
+    error?: SdkError,
+  ): void {
+    if (this.#settled) return;
+    this.#settled = true;
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
+    const result: RunResult = {
+      schemaVersion: 1,
+      sessionId: this.#sessionId,
+      runId: this.id,
+      status,
+      summary,
+      references: [],
+      changes: [],
+      commands: [],
+      usage: { ...this.#usage },
+      warnings: [],
+      ...(error === undefined ? {} : { error: error.toJSON() }),
+    };
+
+    this.#flushTruncation();
+    if (status === "completed") {
+      this.#emitControl("run.completed", { summary });
+    } else if (status === "failed") {
+      this.#emitControl("run.failed", {
+        error:
+          result.error ??
+          new SdkError("INTERNAL_ERROR", "Run failed.").toJSON(),
+      });
+    } else if (status === "denied") {
+      this.#emitControl("run.denied", {
+        error:
+          result.error ??
+          new SdkError("APPROVAL_DENIED", "Run denied.").toJSON(),
+      });
+    } else {
+      this.#emitControl("run.cancelled", { reason: summary });
+    }
+    this.#eventQueue.close();
+    this.#resolveResult(result);
+    this.#onSettled();
+  }
+
+  #event(type: RunEvent["type"], payload: RunEvent["payload"]): RunEvent {
+    return {
+      schemaVersion: 1,
+      id: globalThis.crypto.randomUUID(),
+      sessionId: this.#sessionId,
+      runId: this.id,
+      sequence: this.#sequence + 1,
+      timestamp: new Date().toISOString(),
+      type,
+      payload,
+    } as RunEvent;
+  }
+
+  #emitData<TType extends "message.delta" | "message.completed">(
+    type: TType,
+    payload: Extract<RunEvent, { type: TType }>["payload"],
+  ): void {
+    const outcome = this.#eventQueue.pushData(this.#event(type, payload));
+    if (outcome.accepted) this.#sequence += 1;
+    else this.#omittedBytes += outcome.bytes;
+  }
+
+  #emitControl<TType extends RunEvent["type"]>(
+    type: TType,
+    payload: Extract<RunEvent, { type: TType }>["payload"],
+  ): void {
+    this.#eventQueue.pushControl(this.#event(type, payload));
+    this.#sequence += 1;
+  }
+
+  #flushTruncation(): void {
+    if (this.#omittedBytes === 0) return;
+    this.#emitControl("output.truncated", {
+      family: "message.delta",
+      omittedBytes: this.#omittedBytes,
+    });
+    this.#omittedBytes = 0;
+  }
+}
+
+class FoundationSession implements Session {
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly #provider: ProviderAdapter;
+  readonly #limits: ResourceLimits;
+  readonly #store: SessionStore;
+  readonly #onClosed: () => void;
+  #activeRun: FoundationRun | undefined;
+  #closed = false;
+
+  constructor(
+    workspaceId: string,
+    provider: ProviderAdapter,
+    limits: ResourceLimits,
+    store: SessionStore,
+    onClosed: () => void,
+    sessionId: string,
+  ) {
+    this.id = sessionId;
+    this.workspaceId = workspaceId;
+    this.#provider = provider;
+    this.#limits = limits;
+    this.#store = store;
+    this.#onClosed = onClosed;
+  }
+
+  start(input: StartRunInput): RunHandle {
+    if (this.#closed) {
+      throw new SdkError("SESSION_CLOSED", "Session is closed.");
+    }
+    if (this.#activeRun !== undefined) {
+      throw new SdkError(
+        "RUN_ALREADY_ACTIVE",
+        "Only one run may be active in a session.",
+      );
+    }
+    if (typeof input !== "object" || input === null) {
+      throw new SdkError("INVALID_INPUT", "Run input is required.");
+    }
+    if (typeof input.input !== "string" || input.input.trim().length === 0) {
+      throw new SdkError("INVALID_INPUT", "Run input must not be empty.");
+    }
+    requireRecordOfStrings(input.metadata, "Run metadata");
+    const limits = resolveRunLimits(this.#limits, input.limits);
+
+    const run = new FoundationRun(
+      this.id,
+      this.#provider,
+      input,
+      limits,
+      () => {
+        if (this.#activeRun === run) this.#activeRun = undefined;
+      },
+    );
+    this.#activeRun = run;
+    return run;
+  }
+
+  history(): AsyncIterable<SessionRecord> {
+    return this.#store.read({ sessionId: this.id });
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    try {
+      await this.#activeRun?.cancel("Session closed.");
+      await this.#store.append({
+        schemaVersion: 1,
+        sessionId: this.id,
+        sequence: 2,
+        timestamp: new Date().toISOString(),
+        type: "session.closed",
+        data: {},
+      });
+    } finally {
+      this.#onClosed();
+    }
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close();
+  }
+}
+
+class FoundationAssistant implements Assistant {
+  readonly #provider: ProviderAdapter;
+  readonly #workspace: WorkspaceAdapter;
+  readonly #store: SessionStore;
+  readonly #ownsInternalStore: boolean;
+  readonly #limits: ResourceLimits;
+  readonly #ownership: AdapterOwnership;
+  readonly #sessions = new Set<FoundationSession>();
+  #disposed = false;
+  #disposePromise: Promise<void> | undefined;
+
+  constructor(options: AssistantOptions) {
+    this.#provider = options.provider;
+    this.#workspace = options.workspace;
+    this.#store = options.store ?? new EphemeralSessionStore();
+    this.#ownsInternalStore = options.store === undefined;
+    this.#limits = { ...DEFAULT_LIMITS, ...options.limits };
+    this.#ownership = { ...DEFAULT_OWNERSHIP, ...options.ownership };
+  }
+
+  async createSession(input: CreateSessionInput): Promise<Session> {
+    if (this.#disposed) {
+      throw new SdkError("ASSISTANT_DISPOSED", "Assistant is disposed.");
+    }
+    if (typeof input !== "object" || input === null) {
+      throw new SdkError("INVALID_INPUT", "Session input is required.");
+    }
+    if (
+      typeof input.workspaceId !== "string" ||
+      input.workspaceId.trim().length === 0
+    ) {
+      throw new SdkError("INVALID_INPUT", "workspaceId must not be empty.");
+    }
+    requireRecordOfStrings(input.metadata, "Session metadata");
+
+    const [providerCapabilities, workspaceCapabilities, storeCapabilities] =
+      await Promise.all([
+        this.#provider.capabilities(),
+        this.#workspace.capabilities(input.workspaceId),
+        this.#store.capabilities(),
+      ]);
+    if (
+      providerCapabilities.contractVersion !== SDK_CONTRACT_VERSION ||
+      workspaceCapabilities.contractVersion !== SDK_CONTRACT_VERSION ||
+      storeCapabilities.contractVersion !== SDK_CONTRACT_VERSION
+    ) {
+      throw new SdkError(
+        "UNSUPPORTED_CAPABILITY",
+        "An adapter contract version is unsupported.",
+      );
+    }
+
+    const sessionId = globalThis.crypto.randomUUID();
+    await this.#store.append({
+      schemaVersion: 1,
+      sessionId,
+      sequence: 1,
+      timestamp: new Date().toISOString(),
+      type: "session.created",
+      data: { workspaceId: input.workspaceId },
+    });
+
+    let session: FoundationSession;
+    session = new FoundationSession(
+      input.workspaceId,
+      this.#provider,
+      this.#limits,
+      this.#store,
+      () => this.#sessions.delete(session),
+      sessionId,
+    );
+    this.#sessions.add(session);
+    return session;
+  }
+
+  dispose(): Promise<void> {
+    this.#disposePromise ??= this.#performDispose();
+    return this.#disposePromise;
+  }
+
+  async #performDispose(): Promise<void> {
+    this.#disposed = true;
+    const failures: unknown[] = [];
+    const sessionResults = await Promise.allSettled(
+      [...this.#sessions].map((session) => session.close()),
+    );
+    failures.push(
+      ...sessionResults
+        .filter((result) => result.status === "rejected")
+        .map((result) => result.reason),
+    );
+
+    for (const [name, adapter, internallyOwned] of [
+      ["store", this.#store, this.#ownsInternalStore],
+      ["workspace", this.#workspace, false],
+      ["provider", this.#provider, false],
+    ] as const) {
+      if (
+        (!internallyOwned && this.#ownership[name] !== "owned") ||
+        adapter.dispose === undefined
+      ) {
+        continue;
+      }
+      try {
+        await adapter.dispose();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
+    if (failures.length > 0) {
+      throw new SdkError(
+        "ADAPTER_FAILURE",
+        "One or more resources failed to dispose.",
+        { details: { failures: failures.length } },
+      );
+    }
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.dispose();
+  }
+}
+
+export function createAssistant(options: AssistantOptions): Assistant {
+  validateOptions(options);
+  return new FoundationAssistant(options);
+}
