@@ -7,6 +7,8 @@ export type SdkErrorCode =
   | "RUN_ALREADY_ACTIVE"
   | "EVENT_STREAM_ALREADY_CONSUMED"
   | "RESOURCE_LIMIT_EXCEEDED"
+  | "CONTEXT_NOT_FOUND"
+  | "CONTEXT_LIMIT_EXCEEDED"
   | "PROVIDER_AUTHENTICATION"
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_TIMEOUT"
@@ -215,6 +217,43 @@ export interface WorkspaceAdapter extends DisposableAdapter {
   search?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
   read?(request: WorkspaceReadRequest): Promise<WorkspaceReadResult>;
   gitState?(): Promise<WorkspaceGitState>;
+}
+
+export interface ContextSelectionLimits {
+  maxDiscoveredEntries: number;
+  maxSearchTerms: number;
+  maxSearchResultsPerTerm: number;
+  maxSnippets: number;
+  maxSnippetLines: number;
+  maxPromptCharacters: number;
+}
+
+export type ContextSnippetOrigin = "lexical-search" | "path-discovery";
+
+export interface SelectedContextSnippet {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  version: WorkspaceFileVersion;
+  startLine: number;
+  endLine: number;
+  lines: readonly string[];
+  origin: ContextSnippetOrigin;
+  score: number;
+}
+
+export interface ContextSelectionRequest {
+  workspace: WorkspaceAdapter;
+  workspaceId: string;
+  query: string;
+  limits?: Partial<ContextSelectionLimits>;
+}
+
+export interface ContextSelectionResult {
+  schemaVersion: 1;
+  query: string;
+  snippets: readonly SelectedContextSnippet[];
+  prompt: string;
+  truncated: boolean;
 }
 
 export type JsonValue =

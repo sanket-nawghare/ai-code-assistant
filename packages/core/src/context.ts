@@ -1,0 +1,236 @@
+import { SdkError } from "./errors.js";
+import type {
+  ContextSelectionLimits,
+  ContextSelectionRequest,
+  ContextSelectionResult,
+  SelectedContextSnippet,
+  WorkspaceFileEntry,
+  WorkspaceSearchMatch,
+} from "./types.js";
+
+const DEFAULT_LIMITS: ContextSelectionLimits = {
+  maxDiscoveredEntries: 2_000,
+  maxSearchTerms: 6,
+  maxSearchResultsPerTerm: 24,
+  maxSnippets: 12,
+  maxSnippetLines: 16,
+  maxPromptCharacters: 32_000,
+};
+
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "by",
+  "for",
+  "from",
+  "how",
+  "in",
+  "is",
+  "it",
+  "of",
+  "on",
+  "or",
+  "the",
+  "this",
+  "to",
+  "what",
+  "when",
+  "where",
+  "which",
+  "who",
+  "why",
+  "with",
+]);
+
+interface Candidate {
+  entry: WorkspaceFileEntry;
+  line: number;
+  score: number;
+  origin: SelectedContextSnippet["origin"];
+}
+
+function positiveInteger(value: number, name: string): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new SdkError("INVALID_INPUT", `${name} must be a positive integer.`);
+  }
+  return value;
+}
+
+function resolveLimits(
+  input: Partial<ContextSelectionLimits> | undefined,
+): ContextSelectionLimits {
+  const limits = { ...DEFAULT_LIMITS, ...input };
+  for (const [name, value] of Object.entries(limits))
+    positiveInteger(value, name);
+  return limits;
+}
+
+function queryTerms(query: string, maximum: number): readonly string[] {
+  const terms = query.toLowerCase().match(/[a-z0-9_$.-]{2,}/g) ?? [];
+  return [...new Set(terms.filter((term) => !STOP_WORDS.has(term)))].slice(
+    0,
+    maximum,
+  );
+}
+
+function pathScore(path: string, terms: readonly string[]): number {
+  const lowered = path.toLowerCase();
+  return terms.reduce(
+    (score, term) => score + (lowered.includes(term) ? 3 : 0),
+    0,
+  );
+}
+
+function candidateKey(candidate: Candidate): string {
+  return `${candidate.entry.resource.path}:${candidate.line}`;
+}
+
+function formatSnippet(snippet: SelectedContextSnippet): string {
+  const numbered = snippet.lines
+    .map((line, index) => `${snippet.startLine + index}: ${line}`)
+    .join("\n");
+  return `[${snippet.resource.path}:${snippet.startLine}-${snippet.endLine}; origin=${snippet.origin}]\n${numbered}`;
+}
+
+export async function selectWorkspaceContext(
+  request: ContextSelectionRequest,
+): Promise<ContextSelectionResult> {
+  const query = request.query.trim();
+  if (query.length === 0)
+    throw new SdkError("INVALID_INPUT", "Context query must not be empty.");
+
+  const limits = resolveLimits(request.limits);
+  const capabilities = await request.workspace.capabilities(
+    request.workspaceId,
+  );
+  if (
+    !capabilities.list ||
+    !capabilities.search ||
+    !capabilities.read ||
+    !request.workspace.list ||
+    !request.workspace.search ||
+    !request.workspace.read
+  ) {
+    throw new SdkError(
+      "UNSUPPORTED_CAPABILITY",
+      "Context selection requires workspace list, search, and read capabilities.",
+    );
+  }
+
+  const discovery = await request.workspace.list({
+    maxEntries: limits.maxDiscoveredEntries,
+  });
+  const eligibleFiles = discovery.entries.filter(
+    (entry) => entry.kind === "file" && entry.eligible,
+  );
+  const filesByPath = new Map(
+    eligibleFiles.map((entry) => [entry.resource.path, entry]),
+  );
+  const terms = queryTerms(query, limits.maxSearchTerms);
+  const candidates = new Map<string, Candidate>();
+
+  for (const term of terms) {
+    const result = await request.workspace.search({
+      query: term,
+      maxResults: limits.maxSearchResultsPerTerm,
+    });
+    for (const match of result.matches) {
+      const entry = filesByPath.get(match.resource.path);
+      if (!entry) continue;
+      const candidate: Candidate = {
+        entry,
+        line: match.line,
+        score: 10 + pathScore(match.resource.path, terms),
+        origin: "lexical-search",
+      };
+      const key = candidateKey(candidate);
+      const existing = candidates.get(key);
+      if (!existing || candidate.score > existing.score)
+        candidates.set(key, candidate);
+    }
+  }
+
+  for (const entry of eligibleFiles) {
+    const score = pathScore(entry.resource.path, terms);
+    if (score === 0) continue;
+    const candidate: Candidate = {
+      entry,
+      line: 1,
+      score,
+      origin: "path-discovery",
+    };
+    const key = candidateKey(candidate);
+    if (!candidates.has(key)) candidates.set(key, candidate);
+  }
+
+  const ranked = [...candidates.values()].sort(
+    (left, right) =>
+      right.score - left.score ||
+      left.entry.resource.path.localeCompare(right.entry.resource.path) ||
+      left.line - right.line,
+  );
+  const snippets: SelectedContextSnippet[] = [];
+  const seenRanges = new Set<string>();
+  let promptLength = 0;
+  let truncated = discovery.truncated || ranked.length > limits.maxSnippets;
+
+  for (const candidate of ranked) {
+    if (snippets.length >= limits.maxSnippets) break;
+    const before = Math.floor((limits.maxSnippetLines - 1) / 2);
+    const startLine = Math.max(1, candidate.line - before);
+    const endLine = startLine + limits.maxSnippetLines - 1;
+    const rangeKey = `${candidate.entry.resource.path}:${startLine}-${endLine}`;
+    if (seenRanges.has(rangeKey)) continue;
+
+    const read = await request.workspace.read({
+      resource: candidate.entry.resource,
+      startLine,
+      endLine,
+    });
+    const snippet: SelectedContextSnippet = {
+      schemaVersion: 1,
+      resource: read.resource,
+      version: read.version,
+      startLine: read.startLine,
+      endLine: read.endLine,
+      lines: read.lines,
+      origin: candidate.origin,
+      score: candidate.score,
+    };
+    const formatted = formatSnippet(snippet);
+    const separatorLength = snippets.length === 0 ? 0 : 2;
+    if (
+      promptLength + separatorLength + formatted.length >
+      limits.maxPromptCharacters
+    ) {
+      truncated = true;
+      continue;
+    }
+    seenRanges.add(rangeKey);
+    snippets.push(snippet);
+    promptLength += separatorLength + formatted.length;
+  }
+
+  if (snippets.length === 0) {
+    throw new SdkError(
+      "CONTEXT_NOT_FOUND",
+      "No relevant readable workspace context was found.",
+      {
+        userAction: "Use a more specific question or provide a context hint.",
+      },
+    );
+  }
+
+  return {
+    schemaVersion: 1,
+    query,
+    snippets,
+    prompt: snippets.map(formatSnippet).join("\n\n"),
+    truncated,
+  };
+}

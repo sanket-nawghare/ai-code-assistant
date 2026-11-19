@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { SdkError, selectWorkspaceContext } from "../dist/index.js";
+
+function workspace(files) {
+  const entries = Object.keys(files).map((path) => ({
+    resource: { schemaVersion: 1, workspaceId: "fixture", path },
+    kind: "file",
+    byteLength: files[path].length,
+    eligible: true,
+  }));
+  return {
+    kind: "fixture",
+    async capabilities() {
+      return {
+        contractVersion: 1,
+        read: true,
+        write: false,
+        list: true,
+        search: true,
+        versions: true,
+      };
+    },
+    async list() {
+      return { schemaVersion: 1, entries, truncated: false };
+    },
+    async search({ query, maxResults }) {
+      const matches = [];
+      for (const entry of entries) {
+        files[entry.resource.path].split("\n").forEach((line, index) => {
+          const column = line.toLowerCase().indexOf(query.toLowerCase());
+          if (column >= 0)
+            matches.push({
+              resource: entry.resource,
+              line: index + 1,
+              column: column + 1,
+              preview: line,
+            });
+        });
+      }
+      return {
+        schemaVersion: 1,
+        matches: matches.slice(0, maxResults),
+        skipped: [],
+        truncated: matches.length > maxResults,
+      };
+    },
+    async read({ resource, startLine = 1, endLine }) {
+      const all = files[resource.path].split("\n");
+      const end = Math.min(endLine ?? all.length, all.length);
+      return {
+        schemaVersion: 1,
+        resource,
+        version: {
+          schemaVersion: 1,
+          algorithm: "sha256",
+          value: `v-${resource.path}`,
+          byteLength: files[resource.path].length,
+          modifiedAt: "2026-01-01T00:00:00.000Z",
+        },
+        startLine,
+        endLine: end,
+        totalLines: all.length,
+        lines: all.slice(startLine - 1, end),
+      };
+    },
+  };
+}
+
+test("selects search evidence, ranks paths, deduplicates, and assembles a bounded prompt", async () => {
+  const adapter = workspace({
+    "src/auth.ts":
+      "export function authenticate() {\n  return verifyToken();\n}\n",
+    "src/token.ts": "export function verifyToken() {\n  return true;\n}\n",
+    "README.md": "Authentication is handled in src/auth.ts.\n",
+  });
+  const result = await selectWorkspaceContext({
+    workspace: adapter,
+    workspaceId: "fixture",
+    query: "How does authenticate verify token?",
+    limits: { maxSnippets: 2, maxSnippetLines: 3, maxPromptCharacters: 500 },
+  });
+  assert.equal(result.snippets.length, 2);
+  assert.match(result.prompt, /src\/auth\.ts:/);
+  assert.ok(result.snippets.every((snippet) => snippet.lines.length <= 3));
+  assert.equal(
+    new Set(
+      result.snippets.map(
+        (snippet) => `${snippet.resource.path}:${snippet.startLine}`,
+      ),
+    ).size,
+    2,
+  );
+});
+
+test("fails explicitly for missing context and missing capabilities", async () => {
+  await assert.rejects(
+    selectWorkspaceContext({
+      workspace: workspace({ "README.md": "unrelated" }),
+      workspaceId: "fixture",
+      query: "quuxwidget",
+    }),
+    (error) => error instanceof SdkError && error.code === "CONTEXT_NOT_FOUND",
+  );
+  const unsupported = {
+    kind: "fixture",
+    async capabilities() {
+      return { contractVersion: 1, read: true, write: false };
+    },
+  };
+  await assert.rejects(
+    selectWorkspaceContext({
+      workspace: unsupported,
+      workspaceId: "fixture",
+      query: "anything",
+    }),
+    (error) =>
+      error instanceof SdkError && error.code === "UNSUPPORTED_CAPABILITY",
+  );
+});

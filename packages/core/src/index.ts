@@ -6,6 +6,7 @@ export {
 export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
 export { EphemeralSessionStore } from "./store.js";
+export { selectWorkspaceContext } from "./context.js";
 export type {
   AdapterOwnership,
   ApprovalDecision,
@@ -18,6 +19,10 @@ export type {
   DeleteReceipt,
   AppendReceipt,
   JsonValue,
+  ContextSelectionLimits,
+  ContextSelectionRequest,
+  ContextSelectionResult,
+  ContextSnippetOrigin,
   Ownership,
   ProviderAdapter,
   ProviderCapabilities,
@@ -33,6 +38,7 @@ export type {
   SessionRecord,
   SessionStore,
   SimulatedApprovalPayload,
+  SelectedContextSnippet,
   SdkErrorCode,
   StartRunInput,
   StoreCapabilities,
