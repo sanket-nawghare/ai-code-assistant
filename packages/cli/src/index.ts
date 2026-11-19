@@ -4,6 +4,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import {
   createAssistant,
   SdkError,
+  type ChangeRecoveryReference,
   type ProviderAdapter,
   type RunEvent,
   type RunResult,
@@ -352,7 +353,7 @@ export async function runCli(
           async capabilities() {
             return { contractVersion: 1 as const, streaming: true };
           },
-          async *stream(): AsyncIterable<never> {
+          stream(): never {
             throw new SdkError(
               "INTERNAL_ERROR",
               "Recovery unexpectedly invoked a model provider.",
@@ -407,7 +408,7 @@ export async function runCli(
       const session = await assistant.createSession({
         workspaceId: openedWorkspace.workspaceId,
       });
-      let recovery;
+      let recovery: ChangeRecoveryReference | undefined;
       if (parsed.recover) {
         if (!openedWorkspace.adapter.reconcileChanges)
           throw new SdkError(
