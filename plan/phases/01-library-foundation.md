@@ -22,12 +22,12 @@ Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../p
 
 ## 01.C — Add provider and host adapters
 
-- [ ] **P01.C.1:** Implement the chosen provider adapter, normalizing streamed output, tool-call assembly, errors, cancellation, and available usage metadata.
-- [ ] **P01.C.2:** Add capability checks and bounded transient retries. Do not expose credentials or vendor-specific response objects in SDK events.
-- [ ] **P01.C.3:** Build a minimal CLI with configuration loading, provider credential injection, event rendering, and interrupt handling. Define machine-readable output and stable exit statuses.
-- [ ] **P01.C.4:** Build `examples/embedded-host` against public exports only. Drive it without stdin/stdout and use asynchronous simulated approvals.
-- [ ] **P01.C.5:** Write lifecycle/API documentation and test error, cancellation, disposal, slow consumer, and host disconnect behavior.
-- [ ] **P01.C.6:** Run the accepted baseline protocol and freeze initial latency, memory, usage, and cost budgets before Phase 02.
+- [x] **P01.C.1:** Implement the chosen provider adapter, normalizing streamed output, tool-call assembly, errors, cancellation, and available usage metadata. Evidence: adapter contract tests cover fragmented SSE text, assembled JSON tool arguments, normalized usage, sanitized HTTP failures, malformed streams, and abort propagation.
+- [x] **P01.C.2:** Add capability checks and bounded transient retries. Do not expose credentials or vendor-specific response objects in SDK events. Evidence: lifecycle and adapter tests verify required streaming, neutral capability reporting, capped transient retries, no authentication/stream retries, and sanitized errors.
+- [x] **P01.C.3:** Build a minimal CLI with configuration loading, provider credential injection, event rendering, and interrupt handling. Define machine-readable output and stable exit statuses. Evidence: CLI tests verify `.env` configuration, wrapper injection, human and JSON-lines rendering, secret-safe failures, and stable exit mappings; command smoke checks cover help and invalid-provider status 2.
+- [x] **P01.C.4:** Build `examples/embedded-host` against public exports only. Drive it without stdin/stdout and use asynchronous simulated approvals. Evidence: architecture checks enforce the core root import, while embedded-host tests drive asynchronous approval and denial without process or terminal APIs.
+- [x] **P01.C.5:** Write lifecycle/API documentation and test error, cancellation, disposal, slow consumer, and host disconnect behavior. Evidence: the foundation API guide documents lifecycle, approvals, provider configuration, errors, JSON output, and exits; deterministic core tests cover structured errors, cancellation, ownership/disposal, and slow consumers, and the CLI test maps host disconnect to status 130.
+- [x] **P01.C.6:** Run the accepted baseline protocol and freeze initial latency, memory, usage, and cost budgets before Phase 02. Evidence: the versioned 2026-11-19 baseline records 5 warm-ups plus 20 measured deterministic samples per scenario, 3 bounded live Gemini samples, environment/fixture/limit metadata, usage and paid-tier-equivalent cost, and reviewed budgets with at least 20% deterministic p95 headroom.
 
 ## Verification and exit gate
 

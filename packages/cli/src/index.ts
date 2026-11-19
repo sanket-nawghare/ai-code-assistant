@@ -1,1 +1,301 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+
+import {
+  createAssistant,
+  SdkError,
+  type ProviderAdapter,
+  type RunEvent,
+  type RunResult,
+  type WorkspaceAdapter,
+} from "@ai-code-assistant/core";
+import {
+  createGeminiProvider,
+  DEFAULT_GEMINI_MODEL,
+} from "@ai-code-assistant/provider-gemini";
+
 export const CLI_PACKAGE_NAME = "ai-code-assistant" as const;
+
+export const CLI_EXIT = Object.freeze({
+  success: 0,
+  failure: 1,
+  usage: 2,
+  authentication: 3,
+  provider: 4,
+  interrupted: 130,
+});
+
+export interface CliWriter {
+  write(chunk: string): unknown;
+}
+
+export interface CliProviderConfig {
+  provider: "gemini";
+  apiKey: string;
+  model: string;
+}
+
+export interface CliDependencies {
+  environment?: Readonly<Record<string, string | undefined>>;
+  cwd?: string;
+  stdout?: CliWriter;
+  stderr?: CliWriter;
+  signal?: AbortSignal;
+  readTextFile?: (path: string) => Promise<string>;
+  createProvider?: (config: CliProviderConfig) => ProviderAdapter;
+}
+
+interface ParsedArguments {
+  prompt?: string;
+  provider?: string;
+  model?: string;
+  envFile: string;
+  json: boolean;
+  help: boolean;
+}
+
+const HELP = `Usage: ai-code-assistant [options] <prompt>
+
+Options:
+  --prompt <text>       Prompt text (alternative to positional input)
+  --provider <name>    Provider wrapper (default: gemini)
+  --model <name>       Provider model
+  --env-file <path>    Environment file (default: .env)
+  --json               Emit newline-delimited JSON
+  --help                Show this help
+`;
+
+function parseArguments(args: readonly string[]): ParsedArguments {
+  const parsed: ParsedArguments = { envFile: ".env", json: false, help: false };
+  const positional: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === "--json") parsed.json = true;
+    else if (argument === "--help" || argument === "-h") parsed.help = true;
+    else if (
+      argument === "--prompt" ||
+      argument === "--provider" ||
+      argument === "--model" ||
+      argument === "--env-file"
+    ) {
+      const value = args[index + 1];
+      if (!value || value.startsWith("--")) {
+        throw new SdkError("INVALID_INPUT", `${argument} requires a value.`);
+      }
+      index += 1;
+      if (argument === "--prompt") parsed.prompt = value;
+      else if (argument === "--provider") parsed.provider = value;
+      else if (argument === "--model") parsed.model = value;
+      else parsed.envFile = value;
+    } else if (argument?.startsWith("-")) {
+      throw new SdkError("INVALID_INPUT", `Unknown option: ${argument}`);
+    } else if (argument !== undefined) positional.push(argument);
+  }
+  if (parsed.prompt && positional.length > 0) {
+    throw new SdkError(
+      "INVALID_INPUT",
+      "Use either --prompt or positional prompt text, not both.",
+    );
+  }
+  parsed.prompt ??= positional.join(" ");
+  return parsed;
+}
+
+function parseEnvFile(content: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const sourceLine of content.split(/\r?\n/)) {
+    const line = sourceLine.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(
+      line,
+    );
+    if (!match) continue;
+    const key = match[1];
+    let value = match[2] ?? "";
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    } else {
+      value = value.replace(/\s+#.*$/, "").trim();
+    }
+    if (key) values[key] = value;
+  }
+  return values;
+}
+
+async function loadEnvironment(
+  path: string,
+  current: Readonly<Record<string, string | undefined>>,
+  readTextFile: (path: string) => Promise<string>,
+): Promise<Record<string, string | undefined>> {
+  let fromFile: Record<string, string> = {};
+  try {
+    fromFile = parseEnvFile(await readTextFile(path));
+  } catch (error) {
+    if (
+      typeof error !== "object" ||
+      error === null ||
+      !("code" in error) ||
+      error.code !== "ENOENT"
+    ) {
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        `Cannot read env file: ${path}`,
+      );
+    }
+  }
+  return { ...fromFile, ...current };
+}
+
+function providerConfig(
+  parsed: ParsedArguments,
+  environment: Readonly<Record<string, string | undefined>>,
+): CliProviderConfig {
+  const provider =
+    parsed.provider ?? environment.AI_CODE_ASSISTANT_PROVIDER ?? "gemini";
+  if (provider !== "gemini") {
+    throw new SdkError(
+      "UNSUPPORTED_CAPABILITY",
+      `Provider wrapper is not installed: ${provider}`,
+      { userAction: "Set AI_CODE_ASSISTANT_PROVIDER=gemini." },
+    );
+  }
+  const apiKey = environment.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "GEMINI_API_KEY is required for the Gemini provider.",
+      { userAction: "Add GEMINI_API_KEY to .env or the process environment." },
+    );
+  }
+  return {
+    provider,
+    apiKey,
+    model:
+      parsed.model ??
+      environment.AI_CODE_ASSISTANT_MODEL ??
+      DEFAULT_GEMINI_MODEL,
+  };
+}
+
+function foundationWorkspace(): WorkspaceAdapter {
+  return {
+    kind: "foundation-readonly-workspace",
+    async capabilities() {
+      return { contractVersion: 1, read: false, write: false };
+    },
+  };
+}
+
+function writeJson(writer: CliWriter, value: unknown): void {
+  writer.write(`${JSON.stringify(value)}\n`);
+}
+
+function renderEvent(event: RunEvent, json: boolean, stdout: CliWriter): void {
+  if (json) writeJson(stdout, { kind: "event", event });
+  else if (event.type === "message.delta") stdout.write(event.payload.text);
+}
+
+function renderResult(
+  result: RunResult,
+  json: boolean,
+  stdout: CliWriter,
+  stderr: CliWriter,
+): void {
+  if (json) writeJson(stdout, { kind: "result", result });
+  else if (result.status === "completed") stdout.write("\n");
+  else stderr.write(`${result.error?.message ?? result.summary}\n`);
+}
+
+function exitForResult(result: RunResult): number {
+  if (result.status === "completed") return CLI_EXIT.success;
+  if (result.status === "cancelled") return CLI_EXIT.interrupted;
+  if (result.error?.code === "PROVIDER_AUTHENTICATION") {
+    return CLI_EXIT.authentication;
+  }
+  if (result.error?.code.startsWith("PROVIDER_")) return CLI_EXIT.provider;
+  return CLI_EXIT.failure;
+}
+
+function renderTopLevelError(
+  error: unknown,
+  json: boolean,
+  stderr: CliWriter,
+): number {
+  const normalized =
+    error instanceof SdkError
+      ? error
+      : new SdkError("INTERNAL_ERROR", "The CLI failed unexpectedly.");
+  if (json) writeJson(stderr, { kind: "error", error: normalized.toJSON() });
+  else stderr.write(`${normalized.message}\n`);
+  if (normalized.code === "PROVIDER_AUTHENTICATION") {
+    return CLI_EXIT.authentication;
+  }
+  if (normalized.code.startsWith("PROVIDER_")) return CLI_EXIT.provider;
+  if (
+    normalized.code === "INVALID_CONFIGURATION" ||
+    normalized.code === "INVALID_INPUT" ||
+    normalized.code === "UNSUPPORTED_CAPABILITY"
+  ) {
+    return CLI_EXIT.usage;
+  }
+  return CLI_EXIT.failure;
+}
+
+export async function runCli(
+  args: readonly string[],
+  dependencies: CliDependencies = {},
+): Promise<number> {
+  const stdout = dependencies.stdout ?? process.stdout;
+  const stderr = dependencies.stderr ?? process.stderr;
+  let json = args.includes("--json");
+  try {
+    const parsed = parseArguments(args);
+    json = parsed.json;
+    if (parsed.help) {
+      stdout.write(HELP);
+      return CLI_EXIT.success;
+    }
+    if (!parsed.prompt?.trim()) {
+      throw new SdkError("INVALID_INPUT", "A prompt is required.");
+    }
+    const cwd = dependencies.cwd ?? process.cwd();
+    const environment = await loadEnvironment(
+      resolve(cwd, parsed.envFile),
+      dependencies.environment ?? process.env,
+      dependencies.readTextFile ?? ((path) => readFile(path, "utf8")),
+    );
+    const config = providerConfig(parsed, environment);
+    const provider =
+      dependencies.createProvider?.(config) ??
+      createGeminiProvider({ apiKey: config.apiKey, model: config.model });
+    const assistant = createAssistant({
+      provider,
+      workspace: foundationWorkspace(),
+      ownership: { provider: "owned" },
+    });
+    try {
+      const session = await assistant.createSession({ workspaceId: cwd });
+      const run = session.start({
+        input: parsed.prompt,
+        ...(dependencies.signal === undefined
+          ? {}
+          : { signal: dependencies.signal }),
+      });
+      const events = (async () => {
+        for await (const event of run.events) renderEvent(event, json, stdout);
+      })();
+      const result = await run.result;
+      await events;
+      renderResult(result, json, stdout, stderr);
+      await session.close();
+      return exitForResult(result);
+    } finally {
+      await assistant.dispose();
+    }
+  } catch (error) {
+    return renderTopLevelError(error, json, stderr);
+  }
+}

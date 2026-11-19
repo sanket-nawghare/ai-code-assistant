@@ -33,6 +33,9 @@ export interface SerializedSdkError {
 export interface ProviderCapabilities {
   contractVersion: 1;
   streaming: boolean;
+  toolCalls?: boolean;
+  cancellation?: boolean;
+  usageMetadata?: boolean;
 }
 
 export interface WorkspaceCapabilities {
@@ -50,6 +53,12 @@ export interface ProviderRequest {
 export type ProviderEvent =
   | { type: "text.delta"; text: string }
   | { type: "usage"; usage: Partial<UsageSummary> }
+  | {
+      type: "tool.call";
+      id: string;
+      name: string;
+      arguments: Readonly<Record<string, JsonValue>>;
+    }
   | {
       type: "approval.required";
       operationId: string;
@@ -219,6 +228,8 @@ export interface UsageSummary {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  cachedInputTokens?: number;
+  thoughtTokens?: number;
 }
 
 export interface RunResult {

@@ -18,6 +18,7 @@ import type {
   SessionRecord,
   SessionStore,
   StartRunInput,
+  UsageSummary,
   WorkspaceAdapter,
 } from "./types.js";
 
@@ -186,7 +187,7 @@ class FoundationRun implements RunHandle {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #budgetError: SdkError | undefined;
   #denialError: SdkError | undefined;
-  #usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  #usage: UsageSummary = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
   constructor(
     sessionId: string,
@@ -296,11 +297,22 @@ class FoundationRun implements RunHandle {
             inputTokens: event.usage.inputTokens ?? this.#usage.inputTokens,
             outputTokens: event.usage.outputTokens ?? this.#usage.outputTokens,
             totalTokens: event.usage.totalTokens ?? this.#usage.totalTokens,
+            ...(event.usage.cachedInputTokens === undefined
+              ? this.#usage.cachedInputTokens === undefined
+                ? {}
+                : { cachedInputTokens: this.#usage.cachedInputTokens }
+              : { cachedInputTokens: event.usage.cachedInputTokens }),
+            ...(event.usage.thoughtTokens === undefined
+              ? this.#usage.thoughtTokens === undefined
+                ? {}
+                : { thoughtTokens: this.#usage.thoughtTokens }
+              : { thoughtTokens: event.usage.thoughtTokens }),
           };
           this.#emitControl("usage.updated", { ...this.#usage });
           if (
             this.#usage.inputTokens > this.#limits.inputTokens ||
-            this.#usage.outputTokens > this.#limits.outputTokens
+            this.#usage.outputTokens + (this.#usage.thoughtTokens ?? 0) >
+              this.#limits.outputTokens
           ) {
             this.#budgetError = new SdkError(
               "RESOURCE_LIMIT_EXCEEDED",
@@ -582,6 +594,12 @@ class FoundationAssistant implements Assistant {
       throw new SdkError(
         "UNSUPPORTED_CAPABILITY",
         "An adapter contract version is unsupported.",
+      );
+    }
+    if (!providerCapabilities.streaming) {
+      throw new SdkError(
+        "UNSUPPORTED_CAPABILITY",
+        "The provider adapter must support streaming.",
       );
     }
 

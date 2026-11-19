@@ -126,6 +126,28 @@ test("elapsed and token budgets fail with structured resource errors", async () 
     (error) => error instanceof SdkError && error.code === "INVALID_INPUT",
   );
   await tokenAssistant.dispose();
+
+  const thinking = new DeterministicFakeProvider({
+    type: "success",
+    chunks: ["answer"],
+    usage: {
+      inputTokens: 2,
+      outputTokens: 3,
+      thoughtTokens: 4,
+      totalTokens: 9,
+    },
+  });
+  const thinkingAssistant = createAssistant({
+    provider: thinking,
+    workspace: workspace(),
+    limits: { outputTokens: 6 },
+  });
+  const thinkingSession = await thinkingAssistant.createSession({
+    workspaceId: "workspace",
+  });
+  const thinkingResult = await thinkingSession.start({ input: "hello" }).result;
+  assert.equal(thinkingResult.error?.code, "RESOURCE_LIMIT_EXCEEDED");
+  await thinkingAssistant.dispose();
 });
 
 test("borrowed adapters survive disposal and owned adapters dispose once", async () => {

@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { CLI_EXIT, runCli } from "@ai-code-assistant/cli";
+import { DeterministicFakeProvider, SdkError } from "@ai-code-assistant/core";
+
+function writer() {
+  let value = "";
+  return {
+    write(chunk) {
+      value += chunk;
+    },
+    value() {
+      return value;
+    },
+  };
+}
+
+function dependencies(overrides = {}) {
+  const stdout = writer();
+  const stderr = writer();
+  return {
+    stdout,
+    stderr,
+    environment: {},
+    readTextFile: async () => {
+      const error = new Error("missing");
+      error.code = "ENOENT";
+      throw error;
+    },
+    createProvider: () =>
+      new DeterministicFakeProvider({
+        type: "success",
+        chunks: ["hello"],
+      }),
+    ...overrides,
+  };
+}
+
+test("loads provider configuration from an env file and renders text", async () => {
+  let received;
+  const fixture = dependencies({
+    readTextFile: async () =>
+      "AI_CODE_ASSISTANT_PROVIDER=gemini\nGEMINI_API_KEY=file-secret\nAI_CODE_ASSISTANT_MODEL=test-model\n",
+    createProvider(config) {
+      received = config;
+      return new DeterministicFakeProvider({
+        type: "success",
+        chunks: ["hello"],
+      });
+    },
+  });
+  assert.equal(await runCli(["say", "hello"], fixture), CLI_EXIT.success);
+  assert.deepEqual(received, {
+    provider: "gemini",
+    apiKey: "file-secret",
+    model: "test-model",
+  });
+  assert.equal(fixture.stdout.value(), "hello\n");
+  assert.equal(fixture.stderr.value(), "");
+});
+
+test("emits newline-delimited JSON events and terminal result", async () => {
+  const fixture = dependencies({ environment: { GEMINI_API_KEY: "secret" } });
+  assert.equal(
+    await runCli(["--json", "--prompt", "hello"], fixture),
+    CLI_EXIT.success,
+  );
+  const records = fixture.stdout
+    .value()
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(records[0].kind, "event");
+  assert.equal(records.at(-1).kind, "result");
+  assert.equal(records.at(-1).result.status, "completed");
+});
+
+test("returns stable statuses for configuration and authentication errors", async () => {
+  const missing = dependencies();
+  assert.equal(await runCli(["hello"], missing), CLI_EXIT.usage);
+  assert.match(missing.stderr.value(), /GEMINI_API_KEY/);
+
+  const authentication = dependencies({
+    environment: { GEMINI_API_KEY: "secret" },
+    createProvider: () => ({
+      kind: "authentication-failure",
+      async capabilities() {
+        return { contractVersion: 1, streaming: true };
+      },
+      stream() {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              async next() {
+                throw new SdkError(
+                  "PROVIDER_AUTHENTICATION",
+                  "Credentials were rejected.",
+                );
+              },
+            };
+          },
+        };
+      },
+    }),
+  });
+  assert.equal(
+    await runCli(["hello"], authentication),
+    CLI_EXIT.authentication,
+  );
+});
+
+test("rejects unsupported configured providers without exposing secrets", async () => {
+  const fixture = dependencies({
+    environment: {
+      AI_CODE_ASSISTANT_PROVIDER: "unknown",
+      GEMINI_API_KEY: "do-not-print",
+    },
+  });
+  assert.equal(await runCli(["hello"], fixture), CLI_EXIT.usage);
+  assert.doesNotMatch(fixture.stderr.value(), /do-not-print/);
+});
+
+test("maps host disconnect to bounded interruption", async () => {
+  const controller = new AbortController();
+  const fixture = dependencies({
+    environment: { GEMINI_API_KEY: "secret" },
+    signal: controller.signal,
+    createProvider: () =>
+      new DeterministicFakeProvider({
+        type: "slow",
+        chunks: ["late"],
+        delayMs: 10_000,
+      }),
+  });
+  const completion = runCli(["hello"], fixture);
+  controller.abort(new Error("host disconnected"));
+  assert.equal(await completion, CLI_EXIT.interrupted);
+  assert.doesNotMatch(fixture.stderr.value(), /secret/);
+});
