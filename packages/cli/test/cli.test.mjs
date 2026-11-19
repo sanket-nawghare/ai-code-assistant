@@ -120,3 +120,21 @@ test("rejects unsupported configured providers without exposing secrets", async 
   assert.equal(await runCli(["hello"], fixture), CLI_EXIT.usage);
   assert.doesNotMatch(fixture.stderr.value(), /do-not-print/);
 });
+
+test("maps host disconnect to bounded interruption", async () => {
+  const controller = new AbortController();
+  const fixture = dependencies({
+    environment: { GEMINI_API_KEY: "secret" },
+    signal: controller.signal,
+    createProvider: () =>
+      new DeterministicFakeProvider({
+        type: "slow",
+        chunks: ["late"],
+        delayMs: 10_000,
+      }),
+  });
+  const completion = runCli(["hello"], fixture);
+  controller.abort(new Error("host disconnected"));
+  assert.equal(await completion, CLI_EXIT.interrupted);
+  assert.doesNotMatch(fixture.stderr.value(), /secret/);
+});
