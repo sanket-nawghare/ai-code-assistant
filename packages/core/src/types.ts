@@ -18,6 +18,13 @@ export type SdkErrorCode =
   | "APPROVAL_ALREADY_RESOLVED"
   | "STORE_CORRUPT"
   | "STORE_VERSION_UNSUPPORTED"
+  | "WORKSPACE_NOT_FOUND"
+  | "WORKSPACE_ACCESS_DENIED"
+  | "WORKSPACE_OUTSIDE_ROOT"
+  | "WORKSPACE_EXCLUDED"
+  | "WORKSPACE_UNSUPPORTED_FILE"
+  | "WORKSPACE_FILE_TOO_LARGE"
+  | "WORKSPACE_CONFLICT"
   | "ADAPTER_FAILURE"
   | "INTERNAL_ERROR"
   | "CANCELLED";
@@ -42,6 +49,127 @@ export interface WorkspaceCapabilities {
   contractVersion: 1;
   read: boolean;
   write: boolean;
+  list?: boolean;
+  search?: boolean;
+  versions?: boolean;
+  gitStatus?: boolean;
+}
+
+export interface WorkspaceResourceReference {
+  schemaVersion: 1;
+  workspaceId: string;
+  path: string;
+}
+
+export interface WorkspaceFileVersion {
+  schemaVersion: 1;
+  algorithm: "sha256";
+  value: string;
+  byteLength: number;
+  modifiedAt: string;
+}
+
+export type WorkspaceSkipReason =
+  | "explicit-exclusion"
+  | "hard-exclusion"
+  | "ignored"
+  | "binary"
+  | "oversized"
+  | "symlink"
+  | "nested-workspace"
+  | "unreadable"
+  | "unsupported";
+
+export interface WorkspaceFileEntry {
+  resource: WorkspaceResourceReference;
+  kind: "file" | "directory" | "symlink";
+  byteLength?: number;
+  eligible: boolean;
+  skipReason?: WorkspaceSkipReason;
+}
+
+export interface WorkspaceListRequest {
+  path?: string;
+  maxEntries?: number;
+}
+
+export interface WorkspaceListResult {
+  schemaVersion: 1;
+  entries: readonly WorkspaceFileEntry[];
+  truncated: boolean;
+}
+
+export interface WorkspaceReadRequest {
+  resource: WorkspaceResourceReference;
+  startLine?: number;
+  endLine?: number;
+}
+
+export interface WorkspaceReadResult {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  version: WorkspaceFileVersion;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  lines: readonly string[];
+}
+
+export interface WorkspaceSearchRequest {
+  query: string;
+  path?: string;
+  caseSensitive?: boolean;
+  maxResults?: number;
+}
+
+export interface WorkspaceSearchMatch {
+  resource: WorkspaceResourceReference;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export interface WorkspaceSkippedResource {
+  resource: WorkspaceResourceReference;
+  reason: WorkspaceSkipReason;
+}
+
+export interface WorkspaceSearchResult {
+  schemaVersion: 1;
+  matches: readonly WorkspaceSearchMatch[];
+  skipped: readonly WorkspaceSkippedResource[];
+  truncated: boolean;
+}
+
+export type WorkspaceGitFileState =
+  | "modified"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "untracked"
+  | "conflicted";
+
+export interface WorkspaceGitEntry {
+  resource: WorkspaceResourceReference;
+  state: WorkspaceGitFileState;
+  indexState: string;
+  worktreeState: string;
+  originalResource?: WorkspaceResourceReference;
+}
+
+export interface WorkspaceGitState {
+  schemaVersion: 1;
+  available: boolean;
+  dirty: boolean;
+  branch?: string;
+  head?: string;
+  entries: readonly WorkspaceGitEntry[];
+  excludedEntries: number;
+  unavailableReason?:
+    | "not-a-git-worktree"
+    | "workspace-root-not-git-toplevel"
+    | "git-unavailable";
 }
 
 export interface ProviderRequest {
@@ -83,6 +211,10 @@ export interface ProviderAdapter extends DisposableAdapter {
 
 export interface WorkspaceAdapter extends DisposableAdapter {
   capabilities(workspaceId: string): Promise<WorkspaceCapabilities>;
+  list?(request?: WorkspaceListRequest): Promise<WorkspaceListResult>;
+  search?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
+  read?(request: WorkspaceReadRequest): Promise<WorkspaceReadResult>;
+  gitState?(): Promise<WorkspaceGitState>;
 }
 
 export type JsonValue =

@@ -91,6 +91,10 @@ export async function loadBoundaryInputs(rootUrl) {
       allowedWorkspaceDependencies: ["@ai-code-assistant/core"],
     },
     {
+      directory: "packages/workspace-local/",
+      allowedWorkspaceDependencies: ["@ai-code-assistant/core"],
+    },
+    {
       directory: "packages/cli/",
       allowedWorkspaceDependencies: [
         "@ai-code-assistant/core",

@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "./packages/core" },
+    { "path": "./packages/workspace-local" },
     { "path": "./packages/provider-gemini" },
     { "path": "./packages/cli" },
     { "path": "./examples/embedded-host" }

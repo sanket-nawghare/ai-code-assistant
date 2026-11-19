@@ -25,6 +25,10 @@ test("workspace declares only the Phase 01 bootstrap packages", async () => {
       "packages/provider-gemini/package.json",
       "@ai-code-assistant/provider-gemini",
     ],
+    [
+      "packages/workspace-local/package.json",
+      "@ai-code-assistant/workspace-local",
+    ],
     ["packages/cli/package.json", "@ai-code-assistant/cli"],
     [
       "examples/embedded-host/package.json",

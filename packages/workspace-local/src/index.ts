@@ -1,0 +1,1042 @@
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import type { Dirent } from "node:fs";
+import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
+import {
+  dirname,
+  isAbsolute,
+  matchesGlob,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
+
+import {
+  SdkError,
+  type WorkspaceAdapter,
+  type WorkspaceCapabilities,
+  type WorkspaceFileEntry,
+  type WorkspaceFileVersion,
+  type WorkspaceGitEntry,
+  type WorkspaceGitFileState,
+  type WorkspaceGitState,
+  type WorkspaceListRequest,
+  type WorkspaceListResult,
+  type WorkspaceReadRequest,
+  type WorkspaceReadResult,
+  type WorkspaceResourceReference,
+  type WorkspaceSearchMatch,
+  type WorkspaceSearchRequest,
+  type WorkspaceSearchResult,
+  type WorkspaceSkippedResource,
+  type WorkspaceSkipReason,
+} from "@ai-code-assistant/core";
+
+export interface LocalWorkspaceOptions {
+  root: string;
+  workspaceId?: string;
+  maxFileBytes?: number;
+  maxEntries?: number;
+  maxSearchResults?: number;
+  maxReadLines?: number;
+  exclude?: readonly string[];
+}
+
+interface IgnoreRule {
+  base: string;
+  pattern: string;
+  negated: boolean;
+  directoryOnly: boolean;
+}
+
+interface ProcessResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+const DEFAULT_MAX_FILE_BYTES = 1_048_576;
+const DEFAULT_MAX_ENTRIES = 10_000;
+const DEFAULT_MAX_SEARCH_RESULTS = 100;
+const DEFAULT_MAX_READ_LINES = 1_000;
+const HARD_EXCLUSIONS = Object.freeze([
+  ".git",
+  ".git/**",
+  ".ai-code-assistant",
+  ".ai-code-assistant/**",
+  "node_modules",
+  "node_modules/**",
+  "**/node_modules",
+  "**/node_modules/**",
+  "dist",
+  "dist/**",
+  "**/dist",
+  "**/dist/**",
+  "build",
+  "build/**",
+  "**/build",
+  "**/build/**",
+  "coverage",
+  "coverage/**",
+  "**/coverage",
+  "**/coverage/**",
+  ".next",
+  ".next/**",
+  "**/.next",
+  "**/.next/**",
+  ".turbo",
+  ".turbo/**",
+  "**/.turbo",
+  "**/.turbo/**",
+  ".env",
+  ".env.*",
+  "**/.env",
+  "**/.env.*",
+  "*.pem",
+  "**/*.pem",
+  "*.key",
+  "**/*.key",
+  "*.p12",
+  "**/*.p12",
+  "*.pfx",
+  "**/*.pfx",
+  ".npmrc",
+  "**/.npmrc",
+  ".yarnrc",
+  "**/.yarnrc",
+  ".yarnrc.yml",
+  "**/.yarnrc.yml",
+  ".netrc",
+  "**/.netrc",
+]);
+
+function boundedInteger(
+  value: number | undefined,
+  fallback: number,
+  maximum: number,
+  field: string,
+): number {
+  const candidate = value ?? fallback;
+  if (
+    !Number.isSafeInteger(candidate) ||
+    candidate < 1 ||
+    candidate > maximum
+  ) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      `${field} must be an integer from 1 through ${maximum}.`,
+    );
+  }
+  return candidate;
+}
+
+function exclusionPatterns(
+  values: readonly string[] | undefined,
+): readonly string[] {
+  if (values === undefined) return Object.freeze([]);
+  const normalized = values.map((value) => {
+    const pattern = value.trim().replaceAll("\\", "/");
+    if (
+      pattern.length === 0 ||
+      pattern.includes("\0") ||
+      pattern.startsWith("!") ||
+      pattern.startsWith("/") ||
+      pattern.split("/").includes("..")
+    ) {
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        "Workspace exclusion patterns must be relative, non-negated glob patterns.",
+      );
+    }
+    return pattern;
+  });
+  return Object.freeze(normalized);
+}
+
+function pathMatchesPattern(path: string, pattern: string): boolean {
+  const directoryPattern = pattern.endsWith("/")
+    ? pattern.slice(0, -1)
+    : pattern;
+  if (matchesGlob(path, directoryPattern) || matchesGlob(path, pattern))
+    return true;
+  const segments = path.split("/");
+  return segments
+    .slice(0, -1)
+    .some((_, index) =>
+      matchesGlob(segments.slice(0, index + 1).join("/"), directoryPattern),
+    );
+}
+
+function runGit(root: string, args: readonly string[]): Promise<ProcessResult> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    execFile(
+      "git",
+      ["-c", "core.quotepath=false", ...args],
+      {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 1_048_576,
+        timeout: 5_000,
+        killSignal: "SIGKILL",
+        windowsHide: true,
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          LC_ALL: "C",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_OPTIONAL_LOCKS: "0",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+      },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolvePromise({ code: 0, stdout, stderr });
+          return;
+        }
+        if (typeof error.code === "number") {
+          resolvePromise({ code: error.code, stdout, stderr });
+          return;
+        }
+        if (error.code === "ENOENT") {
+          resolvePromise({ code: 127, stdout: "", stderr: "" });
+          return;
+        }
+        rejectPromise(
+          new SdkError("ADAPTER_FAILURE", "Bounded Git status probe failed."),
+        );
+      },
+    );
+  });
+}
+
+function gitFileState(
+  indexState: string,
+  worktreeState: string,
+): WorkspaceGitFileState {
+  if (indexState === "?" && worktreeState === "?") return "untracked";
+  if (
+    indexState === "U" ||
+    worktreeState === "U" ||
+    `${indexState}${worktreeState}` === "AA" ||
+    `${indexState}${worktreeState}` === "DD"
+  ) {
+    return "conflicted";
+  }
+  if (indexState === "R" || worktreeState === "R") return "renamed";
+  if (indexState === "C" || worktreeState === "C") return "copied";
+  if (indexState === "D" || worktreeState === "D") return "deleted";
+  if (indexState === "A" || worktreeState === "A") return "added";
+  return "modified";
+}
+
+function filesystemError(error: unknown, path: string): SdkError {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+      return new SdkError(
+        "WORKSPACE_NOT_FOUND",
+        "Workspace resource was not found.",
+        {
+          details: { path },
+        },
+      );
+    }
+    if (error.code === "EACCES" || error.code === "EPERM") {
+      return new SdkError(
+        "WORKSPACE_ACCESS_DENIED",
+        "Workspace resource is not readable.",
+        { details: { path } },
+      );
+    }
+  }
+  return error instanceof SdkError
+    ? error
+    : new SdkError("ADAPTER_FAILURE", "Local workspace operation failed.");
+}
+
+function requireWorkspaceId(value: string): string {
+  const workspaceId = value.trim();
+  if (workspaceId.length === 0 || workspaceId.length > 256) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "workspaceId must contain 1 through 256 characters.",
+    );
+  }
+  return workspaceId;
+}
+
+export function normalizeWorkspacePath(value: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    value.includes("\\") ||
+    isAbsolute(value) ||
+    win32.isAbsolute(value)
+  ) {
+    throw new SdkError(
+      "WORKSPACE_OUTSIDE_ROOT",
+      "Workspace paths must be non-empty POSIX-style relative paths.",
+    );
+  }
+  const segments = value.split("/");
+  if (
+    segments.some(
+      (segment) => segment === "" || segment === "." || segment === "..",
+    )
+  ) {
+    throw new SdkError(
+      "WORKSPACE_OUTSIDE_ROOT",
+      "Workspace paths must not contain empty, current, or parent segments.",
+      { details: { path: value } },
+    );
+  }
+  return segments.join("/");
+}
+
+function isContained(root: string, candidate: string): boolean {
+  const difference = relative(root, candidate);
+  return (
+    difference === "" ||
+    (!difference.startsWith(`..${sep}`) && difference !== "..")
+  );
+}
+
+export class LocalWorkspaceAdapter implements WorkspaceAdapter {
+  readonly kind = "local-workspace";
+  readonly workspaceId: string;
+  readonly #root: string;
+  readonly #maxFileBytes: number;
+  readonly #maxEntries: number;
+  readonly #maxSearchResults: number;
+  readonly #maxReadLines: number;
+  readonly #exclusions: readonly string[];
+  readonly #ignoreRules = new Map<string, readonly IgnoreRule[]>();
+
+  private constructor(
+    root: string,
+    workspaceId: string,
+    limits: {
+      maxFileBytes: number;
+      maxEntries: number;
+      maxSearchResults: number;
+      maxReadLines: number;
+      exclusions: readonly string[];
+    },
+  ) {
+    this.#root = root;
+    this.workspaceId = workspaceId;
+    this.#maxFileBytes = limits.maxFileBytes;
+    this.#maxEntries = limits.maxEntries;
+    this.#maxSearchResults = limits.maxSearchResults;
+    this.#maxReadLines = limits.maxReadLines;
+    this.#exclusions = limits.exclusions;
+  }
+
+  static async open(
+    options: LocalWorkspaceOptions,
+  ): Promise<LocalWorkspaceAdapter> {
+    if (
+      typeof options !== "object" ||
+      options === null ||
+      !options.root?.trim()
+    ) {
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        "A local workspace root is required.",
+      );
+    }
+    let canonicalRoot: string;
+    try {
+      canonicalRoot = await realpath(options.root);
+      const rootStat = await stat(canonicalRoot);
+      if (!rootStat.isDirectory()) {
+        throw new SdkError(
+          "INVALID_CONFIGURATION",
+          "Local workspace root must be a directory.",
+        );
+      }
+      await access(canonicalRoot);
+    } catch (error) {
+      throw filesystemError(error, ".");
+    }
+    const generatedId = `local:${createHash("sha256")
+      .update(canonicalRoot)
+      .digest("hex")
+      .slice(0, 16)}`;
+    return new LocalWorkspaceAdapter(
+      canonicalRoot,
+      requireWorkspaceId(options.workspaceId ?? generatedId),
+      {
+        maxFileBytes: boundedInteger(
+          options.maxFileBytes,
+          DEFAULT_MAX_FILE_BYTES,
+          DEFAULT_MAX_FILE_BYTES,
+          "maxFileBytes",
+        ),
+        maxEntries: boundedInteger(
+          options.maxEntries,
+          DEFAULT_MAX_ENTRIES,
+          DEFAULT_MAX_ENTRIES,
+          "maxEntries",
+        ),
+        maxSearchResults: boundedInteger(
+          options.maxSearchResults,
+          DEFAULT_MAX_SEARCH_RESULTS,
+          1_000,
+          "maxSearchResults",
+        ),
+        maxReadLines: boundedInteger(
+          options.maxReadLines,
+          DEFAULT_MAX_READ_LINES,
+          10_000,
+          "maxReadLines",
+        ),
+        exclusions: exclusionPatterns(options.exclude),
+      },
+    );
+  }
+
+  async capabilities(workspaceId: string): Promise<WorkspaceCapabilities> {
+    this.#requireBinding(workspaceId);
+    return {
+      contractVersion: 1,
+      read: true,
+      write: false,
+      list: true,
+      search: true,
+      versions: true,
+      gitStatus: true,
+    };
+  }
+
+  async gitState(): Promise<WorkspaceGitState> {
+    const topLevel = await runGit(this.#root, ["rev-parse", "--show-toplevel"]);
+    if (topLevel.code === 127)
+      return this.#unavailableGitState("git-unavailable");
+    if (topLevel.code !== 0)
+      return this.#unavailableGitState("not-a-git-worktree");
+    let canonicalTopLevel: string;
+    try {
+      canonicalTopLevel = await realpath(topLevel.stdout.trim());
+    } catch {
+      return this.#unavailableGitState("not-a-git-worktree");
+    }
+    if (canonicalTopLevel !== this.#root) {
+      return this.#unavailableGitState("workspace-root-not-git-toplevel");
+    }
+
+    const [statusResult, branchResult, headResult] = await Promise.all([
+      runGit(this.#root, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+      ]),
+      runGit(this.#root, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
+      runGit(this.#root, ["rev-parse", "--verify", "HEAD"]),
+    ]);
+    if (statusResult.code !== 0) {
+      throw new SdkError(
+        "ADAPTER_FAILURE",
+        "Git could not inspect workspace state.",
+      );
+    }
+
+    const records = statusResult.stdout.split("\0");
+    const entries: WorkspaceGitEntry[] = [];
+    let excludedEntries = 0;
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index];
+      if (!record || record.length < 4) continue;
+      const indexState = record[0] ?? " ";
+      const worktreeState = record[1] ?? " ";
+      const path = normalizeWorkspacePath(record.slice(3));
+      const state = gitFileState(indexState, worktreeState);
+      let originalPath: string | undefined;
+      if (state === "renamed" || state === "copied") {
+        index += 1;
+        originalPath = records[index];
+      }
+      if ((await this.#policyReason(path, false)) !== undefined) {
+        excludedEntries += 1;
+        continue;
+      }
+      entries.push({
+        resource: this.resource(path),
+        state,
+        indexState,
+        worktreeState,
+        ...(originalPath
+          ? {
+              originalResource: this.resource(
+                normalizeWorkspacePath(originalPath),
+              ),
+            }
+          : {}),
+      });
+    }
+    entries.sort((left, right) =>
+      left.resource.path.localeCompare(right.resource.path, "en"),
+    );
+    return Object.freeze({
+      schemaVersion: 1,
+      available: true,
+      dirty: entries.length > 0 || excludedEntries > 0,
+      ...(branchResult.code === 0 && branchResult.stdout.trim()
+        ? { branch: branchResult.stdout.trim() }
+        : {}),
+      ...(headResult.code === 0 && headResult.stdout.trim()
+        ? { head: headResult.stdout.trim() }
+        : {}),
+      entries: Object.freeze(entries),
+      excludedEntries,
+    });
+  }
+
+  async list(request: WorkspaceListRequest = {}): Promise<WorkspaceListResult> {
+    const maxEntries = boundedInteger(
+      request.maxEntries,
+      this.#maxEntries,
+      this.#maxEntries,
+      "maxEntries",
+    );
+    const startPath =
+      request.path === undefined
+        ? undefined
+        : normalizeWorkspacePath(request.path);
+    const startDirectory = await this.#canonicalDirectory(startPath);
+    const entries: WorkspaceFileEntry[] = [];
+    let truncated = false;
+
+    const walk = async (
+      directory: string,
+      relativeDirectory: string,
+    ): Promise<void> => {
+      let children: Dirent[];
+      try {
+        children = await readdir(directory, { withFileTypes: true });
+      } catch (error) {
+        throw filesystemError(error, relativeDirectory || ".");
+      }
+      children.sort((left, right) => left.name.localeCompare(right.name, "en"));
+      for (const child of children) {
+        if (entries.length >= maxEntries) {
+          truncated = true;
+          return;
+        }
+        const path = relativeDirectory
+          ? `${relativeDirectory}/${child.name}`
+          : child.name;
+        const resource = this.resource(path);
+        if (child.isDirectory()) {
+          const reason = await this.#policyReason(path, true);
+          entries.push({
+            resource,
+            kind: "directory",
+            eligible: false,
+            ...(reason === undefined ? {} : { skipReason: reason }),
+          });
+          if (reason === undefined) {
+            const canonicalDirectory = await this.#canonicalDirectory(path);
+            await walk(canonicalDirectory, path);
+          }
+          if (truncated) return;
+        } else if (child.isSymbolicLink()) {
+          entries.push({
+            resource,
+            kind: "symlink",
+            eligible: false,
+            skipReason: "symlink",
+          });
+        } else if (child.isFile()) {
+          const classification = await this.#classifyFile(
+            resolve(directory, child.name),
+            resource,
+          );
+          entries.push(classification);
+        } else {
+          entries.push({
+            resource,
+            kind: "file",
+            eligible: false,
+            skipReason: "unsupported",
+          });
+        }
+      }
+    };
+
+    await walk(startDirectory, startPath ?? "");
+    return Object.freeze({
+      schemaVersion: 1,
+      entries: Object.freeze(entries),
+      truncated,
+    });
+  }
+
+  async search(
+    request: WorkspaceSearchRequest,
+  ): Promise<WorkspaceSearchResult> {
+    if (
+      typeof request !== "object" ||
+      request === null ||
+      !request.query?.length
+    ) {
+      throw new SdkError(
+        "INVALID_INPUT",
+        "A non-empty lexical search query is required.",
+      );
+    }
+    if (request.query.length > 256 || request.query.includes("\n")) {
+      throw new SdkError(
+        "INVALID_INPUT",
+        "Lexical search query must be one line of at most 256 characters.",
+      );
+    }
+    const maxResults = boundedInteger(
+      request.maxResults,
+      this.#maxSearchResults,
+      this.#maxSearchResults,
+      "maxResults",
+    );
+    const listing = await this.list({
+      ...(request.path === undefined ? {} : { path: request.path }),
+      maxEntries: this.#maxEntries,
+    });
+    const matches: WorkspaceSearchMatch[] = [];
+    const skipped: WorkspaceSkippedResource[] = [];
+    const needle = request.caseSensitive
+      ? request.query
+      : request.query.toLocaleLowerCase("en");
+    let truncated = listing.truncated;
+
+    for (const entry of listing.entries) {
+      if (entry.kind !== "file") continue;
+      if (!entry.eligible) {
+        if (entry.skipReason)
+          skipped.push({ resource: entry.resource, reason: entry.skipReason });
+        continue;
+      }
+      const result = await this.read({ resource: entry.resource });
+      for (let index = 0; index < result.lines.length; index += 1) {
+        const line = result.lines[index] ?? "";
+        const haystack = request.caseSensitive
+          ? line
+          : line.toLocaleLowerCase("en");
+        const column = haystack.indexOf(needle);
+        if (column === -1) continue;
+        if (matches.length >= maxResults) {
+          truncated = true;
+          break;
+        }
+        matches.push({
+          resource: entry.resource,
+          line: index + 1,
+          column: column + 1,
+          preview: line.slice(0, 500),
+        });
+      }
+      if (matches.length >= maxResults) {
+        truncated = true;
+        break;
+      }
+    }
+
+    return Object.freeze({
+      schemaVersion: 1,
+      matches: Object.freeze(matches),
+      skipped: Object.freeze(skipped),
+      truncated,
+    });
+  }
+
+  async read(request: WorkspaceReadRequest): Promise<WorkspaceReadResult> {
+    if (typeof request !== "object" || request === null || !request.resource) {
+      throw new SdkError("INVALID_INPUT", "A workspace resource is required.");
+    }
+    const startLine = request.startLine ?? 1;
+    const endLine = request.endLine ?? startLine + this.#maxReadLines - 1;
+    if (
+      !Number.isSafeInteger(startLine) ||
+      !Number.isSafeInteger(endLine) ||
+      startLine < 1 ||
+      endLine < startLine ||
+      endLine - startLine + 1 > this.#maxReadLines
+    ) {
+      throw new SdkError(
+        "INVALID_INPUT",
+        `Line range must be positive, ordered, and at most ${this.#maxReadLines} lines.`,
+      );
+    }
+    const canonicalPath = await this.#canonicalFile(request.resource);
+    const { content, version } = await this.#readEligibleFile(
+      canonicalPath,
+      request.resource,
+    );
+    const lines = content.split(/\r?\n/);
+    if (lines.at(-1) === "") lines.pop();
+    const selected = lines.slice(startLine - 1, endLine);
+    const actualEnd =
+      selected.length === 0 ? startLine - 1 : startLine + selected.length - 1;
+    return Object.freeze({
+      schemaVersion: 1,
+      resource: request.resource,
+      version,
+      startLine,
+      endLine: actualEnd,
+      totalLines: lines.length,
+      lines: Object.freeze(selected),
+    });
+  }
+
+  resource(path: string): WorkspaceResourceReference {
+    return Object.freeze({
+      schemaVersion: 1,
+      workspaceId: this.workspaceId,
+      path: normalizeWorkspacePath(path),
+    });
+  }
+
+  async version(
+    resource: WorkspaceResourceReference,
+  ): Promise<WorkspaceFileVersion> {
+    const canonicalPath = await this.#canonicalFile(resource);
+    try {
+      const [content, fileStat] = await Promise.all([
+        readFile(canonicalPath),
+        stat(canonicalPath),
+      ]);
+      if (!fileStat.isFile()) {
+        throw new SdkError(
+          "WORKSPACE_UNSUPPORTED_FILE",
+          "Workspace resource is not a regular file.",
+          { details: { path: resource.path } },
+        );
+      }
+      return Object.freeze({
+        schemaVersion: 1,
+        algorithm: "sha256",
+        value: createHash("sha256").update(content).digest("hex"),
+        byteLength: content.byteLength,
+        modifiedAt: fileStat.mtime.toISOString(),
+      });
+    } catch (error) {
+      throw filesystemError(error, resource.path);
+    }
+  }
+
+  async #classifyFile(
+    canonicalPath: string,
+    resource: WorkspaceResourceReference,
+  ): Promise<WorkspaceFileEntry> {
+    try {
+      const policyReason = await this.#policyReason(resource.path, false);
+      if (policyReason !== undefined) {
+        return {
+          resource,
+          kind: "file",
+          eligible: false,
+          skipReason: policyReason,
+        };
+      }
+      const fileStat = await stat(canonicalPath);
+      if (fileStat.size > this.#maxFileBytes) {
+        return {
+          resource,
+          kind: "file",
+          byteLength: fileStat.size,
+          eligible: false,
+          skipReason: "oversized",
+        };
+      }
+      const content = await readFile(canonicalPath);
+      const reason = this.#unsupportedReason(content);
+      return {
+        resource,
+        kind: "file",
+        byteLength: content.byteLength,
+        eligible: reason === undefined,
+        ...(reason === undefined ? {} : { skipReason: reason }),
+      };
+    } catch (error) {
+      const mapped = filesystemError(error, resource.path);
+      if (mapped.code === "WORKSPACE_ACCESS_DENIED") {
+        return {
+          resource,
+          kind: "file",
+          eligible: false,
+          skipReason: "unreadable",
+        };
+      }
+      throw mapped;
+    }
+  }
+
+  async #readEligibleFile(
+    canonicalPath: string,
+    resource: WorkspaceResourceReference,
+  ): Promise<{ content: string; version: WorkspaceFileVersion }> {
+    try {
+      const fileStat = await stat(canonicalPath);
+      if (!fileStat.isFile()) {
+        throw new SdkError(
+          "WORKSPACE_UNSUPPORTED_FILE",
+          "Workspace resource is not a regular file.",
+          { details: { path: resource.path } },
+        );
+      }
+      if (fileStat.size > this.#maxFileBytes) {
+        throw new SdkError(
+          "WORKSPACE_FILE_TOO_LARGE",
+          "Workspace resource exceeds the configured file-size limit.",
+          { details: { path: resource.path, byteLength: fileStat.size } },
+        );
+      }
+      const buffer = await readFile(canonicalPath);
+      const reason = this.#unsupportedReason(buffer);
+      if (reason !== undefined) {
+        throw new SdkError(
+          "WORKSPACE_UNSUPPORTED_FILE",
+          "Workspace resource is binary or is not valid UTF-8 text.",
+          { details: { path: resource.path, reason } },
+        );
+      }
+      return {
+        content: new TextDecoder("utf-8", { fatal: true }).decode(buffer),
+        version: Object.freeze({
+          schemaVersion: 1,
+          algorithm: "sha256",
+          value: createHash("sha256").update(buffer).digest("hex"),
+          byteLength: buffer.byteLength,
+          modifiedAt: fileStat.mtime.toISOString(),
+        }),
+      };
+    } catch (error) {
+      throw filesystemError(error, resource.path);
+    }
+  }
+
+  #unsupportedReason(content: Uint8Array): WorkspaceSkipReason | undefined {
+    if (content.includes(0)) return "binary";
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(content);
+      return undefined;
+    } catch {
+      return "unsupported";
+    }
+  }
+
+  async #canonicalDirectory(path: string | undefined): Promise<string> {
+    if (path === undefined) return this.#root;
+    const resource = this.resource(path);
+    const canonical = await this.#canonicalFile(resource);
+    try {
+      if (!(await stat(canonical)).isDirectory()) {
+        throw new SdkError(
+          "WORKSPACE_UNSUPPORTED_FILE",
+          "Workspace listing path must be a directory.",
+          { details: { path } },
+        );
+      }
+      return canonical;
+    } catch (error) {
+      throw filesystemError(error, path);
+    }
+  }
+
+  async #policyReason(
+    path: string,
+    directory: boolean,
+  ): Promise<WorkspaceSkipReason | undefined> {
+    if (HARD_EXCLUSIONS.some((pattern) => pathMatchesPattern(path, pattern))) {
+      return "hard-exclusion";
+    }
+    if (this.#exclusions.some((pattern) => pathMatchesPattern(path, pattern))) {
+      return "explicit-exclusion";
+    }
+    if (await this.#insideNestedWorkspace(path, directory)) {
+      return "nested-workspace";
+    }
+    const rules = await this.#rulesForPath(path);
+    let ignored = false;
+    for (const rule of rules) {
+      const relativePath = rule.base
+        ? path.startsWith(`${rule.base}/`)
+          ? path.slice(rule.base.length + 1)
+          : path === rule.base
+            ? ""
+            : undefined
+        : path;
+      if (relativePath === undefined || relativePath === "") continue;
+      if (rule.directoryOnly && !directory && !relativePath.includes("/")) {
+        continue;
+      }
+      if (pathMatchesPattern(relativePath, rule.pattern)) {
+        ignored = !rule.negated;
+      }
+    }
+    return ignored ? "ignored" : undefined;
+  }
+
+  async #insideNestedWorkspace(
+    path: string,
+    directory: boolean,
+  ): Promise<boolean> {
+    const segments = path.split("/");
+    const count = directory ? segments.length : segments.length - 1;
+    for (let index = 1; index <= count; index += 1) {
+      const ancestor = segments.slice(0, index).join("/");
+      try {
+        await stat(resolve(this.#root, ...ancestor.split("/"), ".git"));
+        return true;
+      } catch (error) {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          (error.code === "ENOENT" || error.code === "ENOTDIR")
+        ) {
+          continue;
+        }
+        throw filesystemError(error, ancestor);
+      }
+    }
+    return false;
+  }
+
+  async #rulesForPath(path: string): Promise<readonly IgnoreRule[]> {
+    const directories: string[] = [""];
+    let current = dirname(path).replaceAll("\\", "/");
+    while (current !== "." && current !== "") {
+      directories.push(current);
+      const parent = dirname(current).replaceAll("\\", "/");
+      if (parent === current) break;
+      current = parent;
+    }
+    directories.sort(
+      (left, right) => left.split("/").length - right.split("/").length,
+    );
+    const rules: IgnoreRule[] = [];
+    for (const directory of directories) {
+      rules.push(...(await this.#rulesInDirectory(directory)));
+    }
+    return rules;
+  }
+
+  async #rulesInDirectory(directory: string): Promise<readonly IgnoreRule[]> {
+    const cached = this.#ignoreRules.get(directory);
+    if (cached) return cached;
+    const ignorePath = resolve(
+      this.#root,
+      ...(directory ? directory.split("/") : []),
+      ".gitignore",
+    );
+    let content: string;
+    try {
+      const buffer = await readFile(ignorePath);
+      if (buffer.byteLength > DEFAULT_MAX_FILE_BYTES) {
+        throw new SdkError(
+          "WORKSPACE_ACCESS_DENIED",
+          "Repository ignore rules exceed the supported size.",
+        );
+      }
+      content = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === "ENOTDIR")
+      ) {
+        this.#ignoreRules.set(directory, Object.freeze([]));
+        return Object.freeze([]);
+      }
+      throw filesystemError(
+        error,
+        directory ? `${directory}/.gitignore` : ".gitignore",
+      );
+    }
+    const rules = content
+      .split(/\r?\n/)
+      .map((line): IgnoreRule | undefined => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#")) return undefined;
+        const negated = trimmed.startsWith("!");
+        let pattern = (negated ? trimmed.slice(1) : trimmed).replaceAll(
+          "\\",
+          "/",
+        );
+        const directoryOnly = pattern.endsWith("/");
+        if (directoryOnly) pattern = pattern.slice(0, -1);
+        if (pattern.startsWith("/")) pattern = pattern.slice(1);
+        if (!pattern) return undefined;
+        return { base: directory, pattern, negated, directoryOnly };
+      })
+      .filter((rule): rule is IgnoreRule => rule !== undefined);
+    const frozen = Object.freeze(rules);
+    this.#ignoreRules.set(directory, frozen);
+    return frozen;
+  }
+
+  #unavailableGitState(
+    unavailableReason: NonNullable<WorkspaceGitState["unavailableReason"]>,
+  ): WorkspaceGitState {
+    return Object.freeze({
+      schemaVersion: 1,
+      available: false,
+      dirty: false,
+      entries: Object.freeze([]),
+      excludedEntries: 0,
+      unavailableReason,
+    });
+  }
+
+  async #canonicalFile(resource: WorkspaceResourceReference): Promise<string> {
+    this.#requireBinding(resource.workspaceId);
+    const normalized = normalizeWorkspacePath(resource.path);
+    const reason = await this.#policyReason(normalized, false);
+    if (reason !== undefined) {
+      throw new SdkError(
+        "WORKSPACE_EXCLUDED",
+        "Workspace resource is excluded by policy.",
+        { details: { path: normalized, reason } },
+      );
+    }
+    const candidate = resolve(this.#root, ...normalized.split("/"));
+    if (!isContained(this.#root, candidate)) {
+      throw new SdkError(
+        "WORKSPACE_OUTSIDE_ROOT",
+        "Workspace resource resolves outside the bound root.",
+        { details: { path: normalized } },
+      );
+    }
+    try {
+      const canonical = await realpath(candidate);
+      if (!isContained(this.#root, canonical)) {
+        throw new SdkError(
+          "WORKSPACE_OUTSIDE_ROOT",
+          "Workspace resource resolves outside the bound root.",
+          { details: { path: normalized } },
+        );
+      }
+      return canonical;
+    } catch (error) {
+      throw filesystemError(error, normalized);
+    }
+  }
+
+  #requireBinding(workspaceId: string): void {
+    if (workspaceId !== this.workspaceId) {
+      throw new SdkError(
+        "WORKSPACE_CONFLICT",
+        "Workspace resource belongs to a different workspace.",
+      );
+    }
+  }
+}
+
+export async function openLocalWorkspace(
+  options: LocalWorkspaceOptions,
+): Promise<LocalWorkspaceAdapter> {
+  return LocalWorkspaceAdapter.open(options);
+}
