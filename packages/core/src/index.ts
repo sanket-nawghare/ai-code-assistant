@@ -6,7 +6,10 @@ export {
 export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
 export { EphemeralSessionStore } from "./store.js";
-export { selectWorkspaceContext } from "./context.js";
+export {
+  revalidateContextReferences,
+  selectWorkspaceContext,
+} from "./context.js";
 export type {
   AdapterOwnership,
   ApprovalDecision,
@@ -23,6 +26,8 @@ export type {
   ContextContentVersion,
   ContextOmission,
   ContextOmissionReason,
+  ContextReference,
+  ContextReferenceStatus,
   ContextSelectionLimits,
   ContextSelectionRequest,
   ContextSelectionResult,

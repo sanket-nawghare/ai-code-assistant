@@ -257,6 +257,7 @@ export type HostContextOrigin =
 export interface HostContextSnapshot {
   text: string;
   version: string;
+  baseVersion?: WorkspaceFileVersion;
 }
 
 export interface HostContextHint {
@@ -274,7 +275,23 @@ export type ContextSnippetOrigin =
 
 export type ContextContentVersion =
   | { kind: "workspace"; value: WorkspaceFileVersion }
-  | { kind: "host-snapshot"; value: string };
+  | {
+      kind: "host-snapshot";
+      value: string;
+      baseVersion?: WorkspaceFileVersion;
+    };
+
+export type ContextReferenceStatus = "current" | "stale" | "unverifiable";
+
+export interface ContextReference {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  startLine: number;
+  endLine: number;
+  origin: ContextSnippetOrigin;
+  version: ContextContentVersion;
+  status: ContextReferenceStatus;
+}
 
 export interface SelectedContextSnippet {
   schemaVersion: 1;
@@ -304,6 +321,7 @@ export interface ContextSelectionResult {
   truncated: boolean;
   budget: ContextBudgetSummary;
   omissions: readonly ContextOmission[];
+  references: readonly ContextReference[];
 }
 
 export type JsonValue =
@@ -459,7 +477,7 @@ export interface RunResult {
   runId: string;
   status: RunStatus;
   summary: string;
-  references: readonly never[];
+  references: readonly ContextReference[];
   changes: readonly never[];
   commands: readonly never[];
   usage: UsageSummary;

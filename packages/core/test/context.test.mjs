@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { SdkError, selectWorkspaceContext } from "../dist/index.js";
+import {
+  revalidateContextReferences,
+  SdkError,
+  selectWorkspaceContext,
+} from "../dist/index.js";
 
 function workspace(files) {
   const entries = Object.keys(files).map((path) => ({
@@ -55,7 +59,7 @@ function workspace(files) {
         version: {
           schemaVersion: 1,
           algorithm: "sha256",
-          value: `v-${resource.path}`,
+          value: `v-${resource.path}-${files[resource.path]}`,
           byteLength: files[resource.path].length,
           modifiedAt: "2026-01-01T00:00:00.000Z",
         },
@@ -179,4 +183,29 @@ test("rejects required host context that exceeds the pre-request budget", async 
     (error) =>
       error instanceof SdkError && error.code === "CONTEXT_LIMIT_EXCEEDED",
   );
+});
+
+test("emits file/range provenance and labels changed references stale", async () => {
+  const files = { "src/auth.ts": "export const auth = true;" };
+  const adapter = workspace(files);
+  const selection = await selectWorkspaceContext({
+    workspace: adapter,
+    workspaceId: "fixture",
+    query: "auth",
+  });
+  assert.deepEqual(
+    {
+      path: selection.references[0].resource.path,
+      startLine: selection.references[0].startLine,
+      status: selection.references[0].status,
+    },
+    { path: "src/auth.ts", startLine: 1, status: "current" },
+  );
+
+  files["src/auth.ts"] = "export const auth = false;";
+  const revalidated = await revalidateContextReferences(
+    selection.references,
+    adapter,
+  );
+  assert.equal(revalidated[0].status, "stale");
 });

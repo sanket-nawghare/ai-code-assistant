@@ -2,6 +2,7 @@ import { SdkError } from "./errors.js";
 import type {
   ContextSelectionLimits,
   ContextOmission,
+  ContextReference,
   ContextSelectionRequest,
   ContextSelectionResult,
   HostContextHint,
@@ -211,7 +212,13 @@ export async function selectWorkspaceContext(
       snippet = {
         schemaVersion: 1,
         resource: hint.resource,
-        version: { kind: "host-snapshot", value: hint.snapshot.version },
+        version: {
+          kind: "host-snapshot",
+          value: hint.snapshot.version,
+          ...(hint.snapshot.baseVersion === undefined
+            ? {}
+            : { baseVersion: hint.snapshot.baseVersion }),
+        },
         startLine: requestedStart,
         endLine,
         lines: allLines.slice(requestedStart - 1, endLine),
@@ -384,5 +391,55 @@ export async function selectWorkspaceContext(
       maxEstimatedTokens: limits.maxEstimatedTokens,
     },
     omissions,
+    references: snippets.map((snippet) => ({
+      schemaVersion: 1,
+      resource: snippet.resource,
+      startLine: snippet.startLine,
+      endLine: snippet.endLine,
+      origin: snippet.origin,
+      version: snippet.version,
+      status:
+        snippet.version.kind === "workspace" ||
+        snippet.version.baseVersion !== undefined
+          ? "current"
+          : "unverifiable",
+    })),
   };
+}
+
+export async function revalidateContextReferences(
+  references: readonly ContextReference[],
+  workspace: ContextSelectionRequest["workspace"],
+): Promise<readonly ContextReference[]> {
+  if (!workspace.read) {
+    return references.map((reference) => ({
+      ...reference,
+      status: "unverifiable",
+    }));
+  }
+
+  return Promise.all(
+    references.map(async (reference): Promise<ContextReference> => {
+      const expected =
+        reference.version.kind === "workspace"
+          ? reference.version.value
+          : reference.version.baseVersion;
+      if (!expected) return { ...reference, status: "unverifiable" };
+      try {
+        const current = await workspace.read?.({
+          resource: reference.resource,
+          startLine: reference.startLine,
+          endLine: reference.endLine,
+        });
+        if (!current) return { ...reference, status: "unverifiable" };
+        return {
+          ...reference,
+          status:
+            current.version.value === expected.value ? "current" : "stale",
+        };
+      } catch {
+        return { ...reference, status: "stale" };
+      }
+    }),
+  );
 }
