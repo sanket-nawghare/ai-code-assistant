@@ -493,3 +493,84 @@ test("stages create, update, and delete operations with exact receipts and a jou
     false,
   );
 });
+
+test("preserves unrelated dirty and untracked files and reports target conflicts", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "dirty.txt"), "user dirty content\n");
+  await writeFile(join(root, "untracked.txt"), "user untracked content\n");
+  await writeFile(join(root, "src", "delete.ts"), "delete base\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "preserve-user-work",
+  });
+  const update = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 4;\n",
+    },
+  ]);
+  await workspace.applyChange({ proposal: update });
+  assert.equal(
+    await readFile(join(root, "dirty.txt"), "utf8"),
+    "user dirty content\n",
+  );
+  assert.equal(
+    await readFile(join(root, "untracked.txt"), "utf8"),
+    "user untracked content\n",
+  );
+
+  const create = await proposal(workspace, [
+    { kind: "create", path: "src/conflict.ts", content: "assistant\n" },
+  ]);
+  await writeFile(join(root, "src", "conflict.ts"), "user create\n");
+  await assert.rejects(workspace.applyChange({ proposal: create }), (error) => {
+    assert.equal(error.code, "CHANGE_CONFLICT");
+    assert.equal(error.details.path, "src/conflict.ts");
+    return true;
+  });
+  assert.equal(
+    await readFile(join(root, "src", "conflict.ts"), "utf8"),
+    "user create\n",
+  );
+
+  const deletion = await proposal(workspace, [
+    { kind: "delete", path: "src/delete.ts" },
+  ]);
+  await unlink(join(root, "src", "delete.ts"));
+  await assert.rejects(
+    workspace.applyChange({ proposal: deletion }),
+    (error) => {
+      assert.equal(error.code, "CHANGE_CONFLICT");
+      assert.equal(error.details.path, "src/delete.ts");
+      assert.equal(error.details.actualVersion, "missing");
+      assert.match(error.userAction, /Review a new proposal/);
+      return true;
+    },
+  );
+});
+
+test("rejects a target replaced by an escaping symlink after review", async () => {
+  const root = await fixture();
+  const outside = await mkdtemp(join(tmpdir(), "workspace-edit-outside-"));
+  const outsideFile = join(outside, "outside.ts");
+  await writeFile(outsideFile, "outside remains\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "edit-symlink-race",
+  });
+  const change = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "assistant content\n",
+    },
+  ]);
+  await unlink(join(root, "src", "index.ts"));
+  await symlink(outsideFile, join(root, "src", "index.ts"));
+
+  await assert.rejects(workspace.applyChange({ proposal: change }), {
+    code: "WORKSPACE_OUTSIDE_ROOT",
+  });
+  assert.equal(await readFile(outsideFile, "utf8"), "outside remains\n");
+});
