@@ -31,8 +31,8 @@ Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../p
 
 ## Verification and exit gate
 
-- Fake-provider sessions produce predictable ordered events and exactly one terminal result.
-- Both CLI and embedded example drive the same API; importing core performs no network or process actions.
-- A configured live provider completes a synthetic request, and authentication/timeouts map to documented errors.
-- Cancellation and resource cleanup pass deterministic tests. No repository writes or command execution are enabled yet.
-- Record latency/usage baseline from the spike and set initial performance budgets before later optimization.
+- [x] Fake-provider sessions produce predictable ordered events and exactly one terminal result. Evidence: lifecycle, event, budget, and approval suites pass with deterministic providers.
+- [x] Both CLI and embedded example drive the same API; importing core performs no network or process actions. Evidence: package-root export, architecture, CLI, embedded-host, and parent-branch smoke checks pass.
+- [x] A configured live provider completes a synthetic request, and authentication/timeouts map to documented errors. Evidence: three bounded Gemini Flash-Lite samples completed; adapter contracts cover sanitized authentication and timeout/error mappings.
+- [x] Cancellation and resource cleanup pass deterministic tests. No repository writes or command execution are enabled yet. Evidence: cancellation, host-disconnect, ownership, disposal, and capability tests pass; workspace capabilities remain disabled in both hosts.
+- [x] Record latency/usage baseline from the spike and set initial performance budgets before later optimization. Evidence: the [2026-11-19 foundation baseline](../../evaluation/baselines/phase-01-foundation-2026-11-19.md) freezes local and live latency, memory, byte, token, retry, cancellation, and cost budgets.

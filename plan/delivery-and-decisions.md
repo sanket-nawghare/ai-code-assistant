@@ -9,7 +9,7 @@ For each phase, assign an owner, estimate after its entry conditions are met, an
 | Phase | Status | Owner | Exit evidence |
 | --- | --- | --- | --- |
 | 00 | Complete | Primary developer | 00.A, 00.B, and 00.C completed and reviewed; all Phase 00 task evidence is linked from the [phase plan](./phases/00-discovery-and-contracts.md) |
-| 01 | In progress | Primary developer | [24.5 focused-day backlog with 20% allowance](./phase-01-issue-backlog.md); 01.A and 01.B reviewed, 01.C complete and awaiting review |
+| 01 | In review | Primary developer | 01.A, 01.B, and 01.C complete; full checks, frozen install, public CLI/embedded host smoke tests, and the [foundation baseline](../evaluation/baselines/phase-01-foundation-2026-11-19.md) pass |
 | 02 | Not started | Unassigned | Pending |
 | 03 | Not started | Unassigned | Pending |
 | 04 | Not started | Unassigned | Pending |
