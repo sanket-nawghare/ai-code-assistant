@@ -10,7 +10,7 @@ For each phase, assign an owner, estimate after its entry conditions are met, an
 | --- | --- | --- | --- |
 | 00 | Complete | Primary developer | 00.A, 00.B, and 00.C completed and reviewed; all Phase 00 task evidence is linked from the [phase plan](./phases/00-discovery-and-contracts.md) |
 | 01 | Complete | Primary developer | 01.A, 01.B, and 01.C reviewed and merged to `dev`; full checks, frozen install, public CLI/embedded host smoke tests, and the [foundation baseline](../evaluation/baselines/phase-01-foundation-2026-11-19.md) pass |
-| 02 | In progress | Primary developer | 02.A workspace access and 02.B context selection complete; 02.B awaiting review |
+| 02 | In review | Primary developer | 02.A workspace access, 02.B context selection, and 02.C read-only workflow complete; 8/8 deterministic repository Q&A tasks pass; 02.C awaiting review |
 | 03 | Not started | Unassigned | Pending |
 | 04 | Not started | Unassigned | Pending |
 | 05 | Not started | Unassigned | Pending |
