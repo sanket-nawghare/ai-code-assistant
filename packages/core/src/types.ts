@@ -9,6 +9,9 @@ export type SdkErrorCode =
   | "RESOURCE_LIMIT_EXCEEDED"
   | "CONTEXT_NOT_FOUND"
   | "CONTEXT_LIMIT_EXCEEDED"
+  | "TOOL_INVALID_REQUEST"
+  | "TOOL_NOT_ALLOWED"
+  | "TOOL_REPEATED_CALL"
   | "PROVIDER_AUTHENTICATION"
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_TIMEOUT"
@@ -178,6 +181,15 @@ export interface ProviderRequest {
   sessionId: string;
   runId: string;
   input: string;
+  tools?: readonly ProviderToolDefinition[];
+  iteration?: number;
+}
+
+export interface ProviderToolDefinition {
+  type: "function";
+  name: string;
+  description: string;
+  parameters: Readonly<Record<string, JsonValue>>;
 }
 
 export type ProviderEvent =
@@ -459,6 +471,12 @@ export interface StartRunInput {
   signal?: AbortSignal;
   limits?: Partial<ResourceLimits>;
   metadata?: Readonly<Record<string, string>>;
+  context?: RepositoryContextOptions;
+}
+
+export interface RepositoryContextOptions {
+  hints?: readonly HostContextHint[];
+  limits?: Partial<ContextSelectionLimits>;
 }
 
 export type RunStatus = "completed" | "failed" | "cancelled" | "denied";

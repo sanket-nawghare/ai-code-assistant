@@ -8,7 +8,6 @@ import type {
   HostContextHint,
   SelectedContextSnippet,
   WorkspaceFileEntry,
-  WorkspaceSearchMatch,
 } from "./types.js";
 
 const DEFAULT_LIMITS: ContextSelectionLimits = {
@@ -189,7 +188,6 @@ export async function selectWorkspaceContext(
   const candidates = new Map<string, Candidate>();
   const snippets: SelectedContextSnippet[] = [];
   const seenRanges = new Set<string>();
-  let promptLength = 0;
   let truncated = discovery.truncated;
   const omissions: ContextOmission[] = [];
 
@@ -247,7 +245,6 @@ export async function selectWorkspaceContext(
     const rangeKey = `${snippet.resource.path}:${snippet.startLine}-${snippet.endLine}`;
     if (seenRanges.has(rangeKey)) continue;
     const formatted = formatSnippet(snippet);
-    const separatorLength = snippets.length === 0 ? 0 : 2;
     if (snippets.length >= limits.maxSnippets) {
       throw new SdkError(
         "CONTEXT_LIMIT_EXCEEDED",
@@ -272,7 +269,6 @@ export async function selectWorkspaceContext(
     }
     snippets.push(snippet);
     seenRanges.add(rangeKey);
-    promptLength += separatorLength + formatted.length;
   }
 
   for (const term of terms) {
@@ -342,7 +338,6 @@ export async function selectWorkspaceContext(
       score: candidate.score,
     };
     const formatted = formatSnippet(snippet);
-    const separatorLength = snippets.length === 0 ? 0 : 2;
     const prospectivePrompt = [...snippets.map(formatSnippet), formatted].join(
       "\n\n",
     );
@@ -354,7 +349,6 @@ export async function selectWorkspaceContext(
     }
     seenRanges.add(rangeKey);
     snippets.push(snippet);
-    promptLength += separatorLength + formatted.length;
   }
 
   if (snippets.length === 0 && omissions.length > 0) {

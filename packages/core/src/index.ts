@@ -40,6 +40,8 @@ export type {
   ProviderCapabilities,
   ProviderEvent,
   ProviderRequest,
+  ProviderToolDefinition,
+  RepositoryContextOptions,
   ResourceLimits,
   RunEvent,
   RunHandle,
