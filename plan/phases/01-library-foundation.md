@@ -22,7 +22,7 @@ Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../p
 
 ## 01.C — Add provider and host adapters
 
-- [ ] **P01.C.1:** Implement the chosen provider adapter, normalizing streamed output, tool-call assembly, errors, cancellation, and available usage metadata.
+- [x] **P01.C.1:** Implement the chosen provider adapter, normalizing streamed output, tool-call assembly, errors, cancellation, and available usage metadata. Evidence: adapter contract tests cover fragmented SSE text, assembled JSON tool arguments, normalized usage, sanitized HTTP failures, malformed streams, and abort propagation.
 - [ ] **P01.C.2:** Add capability checks and bounded transient retries. Do not expose credentials or vendor-specific response objects in SDK events.
 - [ ] **P01.C.3:** Build a minimal CLI with configuration loading, provider credential injection, event rendering, and interrupt handling. Define machine-readable output and stable exit statuses.
 - [ ] **P01.C.4:** Build `examples/embedded-host` against public exports only. Drive it without stdin/stdout and use asynchronous simulated approvals.

@@ -51,6 +51,12 @@ export type ProviderEvent =
   | { type: "text.delta"; text: string }
   | { type: "usage"; usage: Partial<UsageSummary> }
   | {
+      type: "tool.call";
+      id: string;
+      name: string;
+      arguments: Readonly<Record<string, JsonValue>>;
+    }
+  | {
       type: "approval.required";
       operationId: string;
       kind: ApprovalKind;
