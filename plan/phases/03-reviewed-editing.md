@@ -6,10 +6,10 @@ Deliverables: patch proposals, review events, guarded application, recovery rece
 
 ## 03.A — Represent and preview changes
 
-- [ ] **P03.A.1:** Define structured create/update/delete operations with base versions, affected paths, rationale, display diff, and immutable digest.
-- [ ] **P03.A.2:** Convert model proposals into validated operations; reject malformed edits, protected paths, unsupported encodings, and binaries.
-- [ ] **P03.A.3:** Generate reviewable diffs from actual base content and proposed content, preserving line endings and unrelated text.
-- [ ] **P03.A.4:** Emit `patch.proposed` and approval requests without writing files. Support preview in CLI and editor-like test hosts.
+- [x] **P03.A.1:** Define structured create/update/delete operations with base versions, affected paths, rationale, display diff, and immutable digest. Evidence: core change-contract tests cover immutable structured operations, ordered affected paths, rationale, versioned bases, deterministic display diffs, and digest sensitivity.
+- [x] **P03.A.2:** Convert model proposals into validated operations; reject malformed edits, protected paths, unsupported encodings, and binaries. Evidence: proposal-validation and local-workspace tests reject malformed/duplicate operations, conflicting targets, protected resources, binaries, and bounded-content violations before proposal creation.
+- [x] **P03.A.3:** Generate reviewable diffs from actual base content and proposed content, preserving line endings and unrelated text. Evidence: diff tests cover create/update/delete headers, compact unchanged context, CRLF normalization, mixed-ending preservation, and full proposed content.
+- [x] **P03.A.4:** Emit `patch.proposed` and approval requests without writing files. Support preview in CLI and editor-like test hosts. Evidence: core and CLI tests verify explicit approval, proposal rendering, editor-like snapshot versions, and unchanged workspace content in preview mode.
 
 ## 03.B — Apply with conflict checks
 

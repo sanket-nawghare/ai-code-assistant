@@ -7,6 +7,13 @@ export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
 export { EphemeralSessionStore } from "./store.js";
 export {
+  CHANGE_PROPOSAL_TOOL,
+  buildChangeProposal,
+  createChangeProposal,
+  generateUnifiedDiff,
+  validateChangeOperations,
+} from "./changes.js";
+export {
   revalidateContextReferences,
   selectWorkspaceContext,
 } from "./context.js";
@@ -19,6 +26,17 @@ export type {
   Assistant,
   AssistantOptions,
   CreateSessionInput,
+  CreateChangeProposalInput,
+  ChangeCreateOperation,
+  ChangeDeleteOperation,
+  ChangeDisplayDiff,
+  ChangeOperation,
+  ChangeProposal,
+  ChangeResult,
+  ChangeResultStatus,
+  ChangeUpdateOperation,
+  ModelChangeOperation,
+  ModelChangeProposal,
   DeleteReceipt,
   AppendReceipt,
   JsonValue,
@@ -35,6 +53,7 @@ export type {
   HostContextHint,
   HostContextOrigin,
   HostContextSnapshot,
+  EditingRunOptions,
   Ownership,
   ProviderAdapter,
   ProviderCapabilities,
@@ -62,6 +81,8 @@ export type {
   ReconcileRequest,
   ReconcileReceipt,
   UsageSummary,
+  ValidateChangeOperationsInput,
+  ValidatedChangeOperations,
   WorkspaceAdapter,
   WorkspaceCapabilities,
   WorkspaceFileVersion,
@@ -71,6 +92,8 @@ export type {
   WorkspaceFileEntry,
   WorkspaceListRequest,
   WorkspaceListResult,
+  WorkspaceInspectChangeRequest,
+  WorkspaceInspectChangeResult,
   WorkspaceReadRequest,
   WorkspaceReadResult,
   WorkspaceResourceReference,

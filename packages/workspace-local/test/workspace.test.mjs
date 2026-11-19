@@ -321,3 +321,37 @@ test("rejects missing and non-directory roots", async () => {
     },
   );
 });
+
+test("inspects existing and absent change targets while enforcing policy", async () => {
+  const root = await fixture();
+  await writeFile(join(root, ".env"), "SEEDED_SECRET=blocked\n");
+  await writeFile(join(root, "binary.bin"), new Uint8Array([1, 0, 2]));
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "changes",
+  });
+  const existing = await workspace.inspectChange({
+    resource: workspace.resource("src/index.ts"),
+  });
+  assert.equal(existing.exists, true);
+  assert.equal(existing.content, "export const value = 1;\n");
+  assert.match(existing.version.value, /^[a-f0-9]{64}$/);
+  assert.deepEqual(
+    await workspace.inspectChange({
+      resource: workspace.resource("src/new.ts"),
+    }),
+    {
+      schemaVersion: 1,
+      resource: workspace.resource("src/new.ts"),
+      exists: false,
+    },
+  );
+  await assert.rejects(
+    workspace.inspectChange({ resource: workspace.resource(".env") }),
+    { code: "WORKSPACE_EXCLUDED" },
+  );
+  await assert.rejects(
+    workspace.inspectChange({ resource: workspace.resource("binary.bin") }),
+    { code: "WORKSPACE_UNSUPPORTED_FILE" },
+  );
+});
