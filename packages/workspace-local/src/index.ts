@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import type { Dirent } from "node:fs";
 import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
 import {
@@ -17,6 +18,9 @@ import {
   type WorkspaceCapabilities,
   type WorkspaceFileEntry,
   type WorkspaceFileVersion,
+  type WorkspaceGitEntry,
+  type WorkspaceGitFileState,
+  type WorkspaceGitState,
   type WorkspaceListRequest,
   type WorkspaceListResult,
   type WorkspaceReadRequest,
@@ -44,6 +48,12 @@ interface IgnoreRule {
   pattern: string;
   negated: boolean;
   directoryOnly: boolean;
+}
+
+interface ProcessResult {
+  code: number;
+  stdout: string;
+  stderr: string;
 }
 
 const DEFAULT_MAX_FILE_BYTES = 1_048_576;
@@ -156,6 +166,68 @@ function pathMatchesPattern(path: string, pattern: string): boolean {
     .some((_, index) =>
       matchesGlob(segments.slice(0, index + 1).join("/"), directoryPattern),
     );
+}
+
+function runGit(root: string, args: readonly string[]): Promise<ProcessResult> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    execFile(
+      "git",
+      ["-c", "core.quotepath=false", ...args],
+      {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 1_048_576,
+        timeout: 5_000,
+        killSignal: "SIGKILL",
+        windowsHide: true,
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          LC_ALL: "C",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_OPTIONAL_LOCKS: "0",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+      },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolvePromise({ code: 0, stdout, stderr });
+          return;
+        }
+        if (typeof error.code === "number") {
+          resolvePromise({ code: error.code, stdout, stderr });
+          return;
+        }
+        if (error.code === "ENOENT") {
+          resolvePromise({ code: 127, stdout: "", stderr: "" });
+          return;
+        }
+        rejectPromise(
+          new SdkError("ADAPTER_FAILURE", "Bounded Git status probe failed."),
+        );
+      },
+    );
+  });
+}
+
+function gitFileState(
+  indexState: string,
+  worktreeState: string,
+): WorkspaceGitFileState {
+  if (indexState === "?" && worktreeState === "?") return "untracked";
+  if (
+    indexState === "U" ||
+    worktreeState === "U" ||
+    `${indexState}${worktreeState}` === "AA" ||
+    `${indexState}${worktreeState}` === "DD"
+  ) {
+    return "conflicted";
+  }
+  if (indexState === "R" || worktreeState === "R") return "renamed";
+  if (indexState === "C" || worktreeState === "C") return "copied";
+  if (indexState === "D" || worktreeState === "D") return "deleted";
+  if (indexState === "A" || worktreeState === "A") return "added";
+  return "modified";
 }
 
 function filesystemError(error: unknown, path: string): SdkError {
@@ -334,8 +406,92 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
       list: true,
       search: true,
       versions: true,
-      gitStatus: false,
+      gitStatus: true,
     };
+  }
+
+  async gitState(): Promise<WorkspaceGitState> {
+    const topLevel = await runGit(this.#root, ["rev-parse", "--show-toplevel"]);
+    if (topLevel.code === 127)
+      return this.#unavailableGitState("git-unavailable");
+    if (topLevel.code !== 0)
+      return this.#unavailableGitState("not-a-git-worktree");
+    let canonicalTopLevel: string;
+    try {
+      canonicalTopLevel = await realpath(topLevel.stdout.trim());
+    } catch {
+      return this.#unavailableGitState("not-a-git-worktree");
+    }
+    if (canonicalTopLevel !== this.#root) {
+      return this.#unavailableGitState("workspace-root-not-git-toplevel");
+    }
+
+    const [statusResult, branchResult, headResult] = await Promise.all([
+      runGit(this.#root, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+      ]),
+      runGit(this.#root, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
+      runGit(this.#root, ["rev-parse", "--verify", "HEAD"]),
+    ]);
+    if (statusResult.code !== 0) {
+      throw new SdkError(
+        "ADAPTER_FAILURE",
+        "Git could not inspect workspace state.",
+      );
+    }
+
+    const records = statusResult.stdout.split("\0");
+    const entries: WorkspaceGitEntry[] = [];
+    let excludedEntries = 0;
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index];
+      if (!record || record.length < 4) continue;
+      const indexState = record[0] ?? " ";
+      const worktreeState = record[1] ?? " ";
+      const path = normalizeWorkspacePath(record.slice(3));
+      const state = gitFileState(indexState, worktreeState);
+      let originalPath: string | undefined;
+      if (state === "renamed" || state === "copied") {
+        index += 1;
+        originalPath = records[index];
+      }
+      if ((await this.#policyReason(path, false)) !== undefined) {
+        excludedEntries += 1;
+        continue;
+      }
+      entries.push({
+        resource: this.resource(path),
+        state,
+        indexState,
+        worktreeState,
+        ...(originalPath
+          ? {
+              originalResource: this.resource(
+                normalizeWorkspacePath(originalPath),
+              ),
+            }
+          : {}),
+      });
+    }
+    entries.sort((left, right) =>
+      left.resource.path.localeCompare(right.resource.path, "en"),
+    );
+    return Object.freeze({
+      schemaVersion: 1,
+      available: true,
+      dirty: entries.length > 0 || excludedEntries > 0,
+      ...(branchResult.code === 0 && branchResult.stdout.trim()
+        ? { branch: branchResult.stdout.trim() }
+        : {}),
+      ...(headResult.code === 0 && headResult.stdout.trim()
+        ? { head: headResult.stdout.trim() }
+        : {}),
+      entries: Object.freeze(entries),
+      excludedEntries,
+    });
   }
 
   async list(request: WorkspaceListRequest = {}): Promise<WorkspaceListResult> {
@@ -820,6 +976,19 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
     const frozen = Object.freeze(rules);
     this.#ignoreRules.set(directory, frozen);
     return frozen;
+  }
+
+  #unavailableGitState(
+    unavailableReason: NonNullable<WorkspaceGitState["unavailableReason"]>,
+  ): WorkspaceGitState {
+    return Object.freeze({
+      schemaVersion: 1,
+      available: false,
+      dirty: false,
+      entries: Object.freeze([]),
+      excludedEntries: 0,
+      unavailableReason,
+    });
   }
 
   async #canonicalFile(resource: WorkspaceResourceReference): Promise<string> {

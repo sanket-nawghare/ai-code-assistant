@@ -141,6 +141,37 @@ export interface WorkspaceSearchResult {
   truncated: boolean;
 }
 
+export type WorkspaceGitFileState =
+  | "modified"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "untracked"
+  | "conflicted";
+
+export interface WorkspaceGitEntry {
+  resource: WorkspaceResourceReference;
+  state: WorkspaceGitFileState;
+  indexState: string;
+  worktreeState: string;
+  originalResource?: WorkspaceResourceReference;
+}
+
+export interface WorkspaceGitState {
+  schemaVersion: 1;
+  available: boolean;
+  dirty: boolean;
+  branch?: string;
+  head?: string;
+  entries: readonly WorkspaceGitEntry[];
+  excludedEntries: number;
+  unavailableReason?:
+    | "not-a-git-worktree"
+    | "workspace-root-not-git-toplevel"
+    | "git-unavailable";
+}
+
 export interface ProviderRequest {
   sessionId: string;
   runId: string;
@@ -183,6 +214,7 @@ export interface WorkspaceAdapter extends DisposableAdapter {
   list?(request?: WorkspaceListRequest): Promise<WorkspaceListResult>;
   search?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
   read?(request: WorkspaceReadRequest): Promise<WorkspaceReadResult>;
+  gitState?(): Promise<WorkspaceGitState>;
 }
 
 export type JsonValue =

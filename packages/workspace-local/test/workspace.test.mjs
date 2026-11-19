@@ -1,10 +1,32 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { execFile as execFileCallback } from "node:child_process";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 
 import { openLocalWorkspace } from "@ai-code-assistant/workspace-local";
+
+const execFile = promisify(execFileCallback);
+
+async function git(root, args) {
+  await execFile("git", args, {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+  });
+}
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "workspace-local-"));
@@ -27,7 +49,7 @@ test("binds a canonical root and exposes only relative resources", async () => {
     list: true,
     search: true,
     versions: true,
-    gitStatus: false,
+    gitStatus: true,
   });
   assert.deepEqual(workspace.resource("src/index.ts"), {
     schemaVersion: 1,
@@ -200,6 +222,75 @@ test("rechecks symlink containment on every access", async () => {
   assert.throws(() => workspace.resource("src/../inside.ts"), {
     code: "WORKSPACE_OUTSIDE_ROOT",
   });
+});
+
+test("captures modified and untracked Git state without exposing excluded paths", async () => {
+  const root = await mkdtemp(join(tmpdir(), "workspace-local-git-"));
+  await git(root, ["init", "--quiet"]);
+  await writeFile(join(root, "tracked.ts"), "export const value = 1;\n");
+  await git(root, ["add", "tracked.ts"]);
+  await git(root, [
+    "-c",
+    "user.name=Workspace Test",
+    "-c",
+    "user.email=workspace@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "fixture",
+  ]);
+  await writeFile(join(root, "tracked.ts"), "export const value = 2;\n");
+  await writeFile(join(root, "untracked.ts"), "export const newValue = 1;\n");
+  await writeFile(join(root, ".env"), "SEEDED_SECRET=never-report\n");
+
+  const workspace = await openLocalWorkspace({ root });
+  const state = await workspace.gitState();
+
+  assert.equal(state.available, true);
+  assert.equal(state.dirty, true);
+  assert.match(state.head, /^[a-f0-9]{40}$/);
+  assert.ok(state.branch);
+  assert.deepEqual(
+    state.entries.map((entry) => [entry.resource.path, entry.state]),
+    [
+      ["tracked.ts", "modified"],
+      ["untracked.ts", "untracked"],
+    ],
+  );
+  assert.equal(state.excludedEntries, 1);
+  assert.doesNotMatch(JSON.stringify(state), /SEEDED_SECRET|never-report/);
+  assert.equal(
+    await readFile(join(root, "tracked.ts"), "utf8"),
+    "export const value = 2;\n",
+  );
+});
+
+test("keeps non-Git folders useful and does not inherit a parent worktree", async () => {
+  const ordinary = await mkdtemp(join(tmpdir(), "workspace-local-nongit-"));
+  await writeFile(join(ordinary, "file.ts"), "ordinary\n");
+  const nonGit = await openLocalWorkspace({ root: ordinary });
+  assert.deepEqual(await nonGit.gitState(), {
+    schemaVersion: 1,
+    available: false,
+    dirty: false,
+    entries: [],
+    excludedEntries: 0,
+    unavailableReason: "not-a-git-worktree",
+  });
+  assert.deepEqual(
+    (await nonGit.read({ resource: nonGit.resource("file.ts") })).lines,
+    ["ordinary"],
+  );
+
+  const parent = await mkdtemp(join(tmpdir(), "workspace-local-parent-git-"));
+  await git(parent, ["init", "--quiet"]);
+  await mkdir(join(parent, "child"));
+  await writeFile(join(parent, "child", "file.ts"), "child\n");
+  const child = await openLocalWorkspace({ root: join(parent, "child") });
+  assert.equal(
+    (await child.gitState()).unavailableReason,
+    "workspace-root-not-git-toplevel",
+  );
 });
 
 test("produces content versions and rejects cross-workspace references", async () => {
