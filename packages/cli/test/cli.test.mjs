@@ -337,3 +337,176 @@ test("renders an explicitly approved edit preview without writing", async () => 
   assert.match(fixture.stdout.value(), /-hello world/);
   assert.match(fixture.stdout.value(), /\+hello cli/);
 });
+
+function editingFixture(applyChange) {
+  const fixture = dependencies({
+    environment: { GEMINI_API_KEY: "secret" },
+    createProvider() {
+      let calls = 0;
+      return {
+        kind: "editing-cli-fixture",
+        async capabilities() {
+          return { contractVersion: 1, streaming: true, toolCalls: true };
+        },
+        async *stream() {
+          calls += 1;
+          if (calls === 1) {
+            yield {
+              type: "tool.call",
+              id: "edit",
+              name: "change_propose",
+              arguments: {
+                rationale: "Apply a CLI edit",
+                operations: [
+                  {
+                    kind: "update",
+                    path: "README.md",
+                    content: "changed\n",
+                  },
+                ],
+              },
+            };
+          } else yield { type: "text.delta", text: "Editing complete." };
+          yield { type: "completed" };
+        },
+      };
+    },
+  });
+  const opened = fixture.openWorkspace;
+  fixture.openWorkspace = async (...args) => {
+    const result = await opened(...args);
+    result.adapter.capabilities = async () => ({
+      contractVersion: 1,
+      read: true,
+      write: true,
+      list: true,
+      search: true,
+      versions: true,
+    });
+    result.adapter.search = async () => ({
+      schemaVersion: 1,
+      matches: [
+        {
+          resource: {
+            schemaVersion: 1,
+            workspaceId: "fixture",
+            path: "README.md",
+          },
+          line: 1,
+          column: 1,
+          preview: "hello world",
+        },
+      ],
+      skipped: [],
+      truncated: false,
+    });
+    result.adapter.inspectChange = async ({ resource }) => ({
+      schemaVersion: 1,
+      resource,
+      exists: true,
+      version: {
+        schemaVersion: 1,
+        algorithm: "sha256",
+        value: "fixture-version",
+        byteLength: 11,
+        modifiedAt: "2026-01-01T00:00:00.000Z",
+      },
+      content: "hello world",
+    });
+    result.adapter.applyChange = applyChange;
+    return result;
+  };
+  return fixture;
+}
+
+test("CLI application denies by default and applies only with explicit approval", async () => {
+  let applications = 0;
+  const applyChange = async ({ proposal }) => {
+    applications += 1;
+    return {
+      schemaVersion: 1,
+      proposalId: proposal.id,
+      digest: proposal.digest,
+      status: "applied",
+      operations: [],
+    };
+  };
+  const denied = editingFixture(applyChange);
+  assert.equal(
+    await runCli(["--apply", "change readme"], denied),
+    CLI_EXIT.failure,
+  );
+  assert.equal(applications, 0);
+  assert.match(denied.stderr.value(), /denied/i);
+
+  const approved = editingFixture(applyChange);
+  assert.equal(
+    await runCli(["--apply", "--approve", "change readme"], approved),
+    CLI_EXIT.success,
+  );
+  assert.equal(applications, 1);
+  assert.match(approved.stdout.value(), /Applied 0 reviewed operation/);
+});
+
+test("CLI presents actionable apply conflicts", async () => {
+  const fixture = editingFixture(async () => {
+    throw new SdkError("CHANGE_CONFLICT", "Reviewed base is stale.", {
+      details: { path: "README.md" },
+      userAction: "Review a new proposal against current content.",
+    });
+  });
+  assert.equal(
+    await runCli(["--apply", "--approve", "change readme"], fixture),
+    CLI_EXIT.failure,
+  );
+  assert.match(fixture.stderr.value(), /Reviewed base is stale/);
+  assert.match(fixture.stderr.value(), /Path: README\.md/);
+  assert.match(fixture.stderr.value(), /Action: Review a new proposal/);
+});
+
+test("CLI recovers an explicit reference without provider credentials", async () => {
+  const fixture = dependencies({
+    openWorkspace: async () => ({
+      workspaceId: "fixture",
+      adapter: {
+        kind: "recovery-cli-fixture",
+        async capabilities() {
+          return { contractVersion: 1, read: true, write: true };
+        },
+        async reconcileChanges() {
+          return {
+            schemaVersion: 1,
+            recoveries: [
+              {
+                schemaVersion: 1,
+                id: "recovery:digest",
+                proposalId: "proposal",
+                digest: "digest",
+                workspaceId: "fixture",
+                completedOperations: 1,
+                affectedPaths: ["README.md"],
+              },
+            ],
+          };
+        },
+        async recoverChange({ recovery }) {
+          return {
+            schemaVersion: 1,
+            recoveryId: recovery.id,
+            digest: recovery.digest,
+            status: "recovered",
+            operations: [],
+          };
+        },
+      },
+    }),
+    createProvider() {
+      throw new Error("recovery must not create a remote provider");
+    },
+  });
+  assert.equal(
+    await runCli(["--recover", "digest", "--approve"], fixture),
+    CLI_EXIT.success,
+  );
+  assert.match(fixture.stdout.value(), /Recovered 0 operation/);
+});
