@@ -246,6 +246,7 @@ export interface ChangeResult {
   schemaVersion: 1;
   proposal: ChangeProposal;
   status: ChangeResultStatus;
+  receipt?: WorkspaceApplyChangeReceipt;
 }
 
 export interface CreateChangeProposalInput {
@@ -276,6 +277,27 @@ export interface WorkspaceInspectChangeResult {
   exists: boolean;
   version?: WorkspaceFileVersion;
   content?: string;
+}
+
+export interface WorkspaceApplyChangeRequest {
+  proposal: ChangeProposal;
+}
+
+export interface WorkspaceChangeOperationReceipt {
+  schemaVersion: 1;
+  kind: ChangeOperation["kind"];
+  resource: WorkspaceResourceReference;
+  status: "applied";
+  beforeVersion?: WorkspaceFileVersion;
+  afterVersion?: WorkspaceFileVersion;
+}
+
+export interface WorkspaceApplyChangeReceipt {
+  schemaVersion: 1;
+  proposalId: string;
+  digest: string;
+  status: "applied" | "partial";
+  operations: readonly WorkspaceChangeOperationReceipt[];
 }
 
 export interface ValidatedChangeOperations {
@@ -350,6 +372,9 @@ export interface WorkspaceAdapter extends DisposableAdapter {
   inspectChange?(
     request: WorkspaceInspectChangeRequest,
   ): Promise<WorkspaceInspectChangeResult>;
+  applyChange?(
+    request: WorkspaceApplyChangeRequest,
+  ): Promise<WorkspaceApplyChangeReceipt>;
 }
 
 export interface ContextSelectionLimits {
@@ -656,6 +681,7 @@ export type RunEvent =
   | EventBase<"message.delta", { text: string }>
   | EventBase<"message.completed", { text: string }>
   | EventBase<"patch.proposed", { proposal: ChangeProposal }>
+  | EventBase<"patch.applied", { receipt: WorkspaceApplyChangeReceipt }>
   | EventBase<"usage.updated", UsageSummary>
   | EventBase<"approval.requested", ApprovalRequest>
   | EventBase<

@@ -1,7 +1,19 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import type { Dirent } from "node:fs";
-import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  link,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import {
   dirname,
   isAbsolute,
@@ -15,6 +27,8 @@ import {
 import {
   SdkError,
   type WorkspaceAdapter,
+  type WorkspaceApplyChangeReceipt,
+  type WorkspaceApplyChangeRequest,
   type WorkspaceCapabilities,
   type WorkspaceFileEntry,
   type WorkspaceFileVersion,
@@ -56,6 +70,24 @@ interface ProcessResult {
   code: number;
   stdout: string;
   stderr: string;
+}
+
+interface ChangeJournalOperation {
+  kind: "create" | "update" | "delete";
+  path: string;
+  beforeContent?: string;
+  beforeVersion?: WorkspaceFileVersion;
+  afterVersion?: WorkspaceFileVersion;
+}
+
+interface ChangeJournal {
+  schemaVersion: 1;
+  proposalId: string;
+  digest: string;
+  workspaceId: string;
+  status: "applying" | "applied" | "partial";
+  completed: number;
+  operations: ChangeJournalOperation[];
 }
 
 const DEFAULT_MAX_FILE_BYTES = 1_048_576;
@@ -314,6 +346,7 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
   readonly #maxReadLines: number;
   readonly #exclusions: readonly string[];
   readonly #ignoreRules = new Map<string, readonly IgnoreRule[]>();
+  #writeActive = false;
 
   private constructor(
     root: string,
@@ -404,7 +437,7 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
     return {
       contractVersion: 1,
       read: true,
-      write: false,
+      write: true,
       list: true,
       search: true,
       versions: true,
@@ -472,6 +505,273 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
         });
       }
       throw filesystemError(error, path);
+    }
+  }
+
+  async applyChange(
+    request: WorkspaceApplyChangeRequest,
+  ): Promise<WorkspaceApplyChangeReceipt> {
+    const proposal = request?.proposal;
+    if (!proposal || proposal.workspaceId !== this.workspaceId)
+      throw new SdkError(
+        "WORKSPACE_CONFLICT",
+        "Change proposal is not bound to this workspace.",
+      );
+    if (this.#writeActive)
+      throw new SdkError(
+        "WORKSPACE_CONFLICT",
+        "Another workspace change is already being applied.",
+        { userAction: "Wait for the active change to finish and retry." },
+      );
+    this.#writeActive = true;
+    try {
+      const stateDirectory = resolve(
+        this.#root,
+        ".ai-code-assistant",
+        "change-journal",
+      );
+      const journalPath = resolve(stateDirectory, `${proposal.digest}.json`);
+      const previous = await this.#readJournal(journalPath);
+      if (previous?.status === "applied")
+        throw new SdkError(
+          "CHANGE_ALREADY_APPLIED",
+          "This reviewed change was already applied.",
+          {
+            details: {
+              proposalId: previous.proposalId,
+              digest: previous.digest,
+            },
+          },
+        );
+      if (previous !== undefined)
+        throw new SdkError(
+          "CHANGE_PARTIAL_FAILURE",
+          "An interrupted application of this change requires reconciliation.",
+          {
+            details: {
+              proposalId: previous.proposalId,
+              digest: previous.digest,
+              completedOperations: previous.completed,
+            },
+            userAction:
+              "Inspect and recover the recorded change before retrying.",
+          },
+        );
+      const inspected: WorkspaceInspectChangeResult[] = [];
+      for (const operation of proposal.operations) {
+        const current = await this.inspectChange({
+          resource: operation.resource,
+        });
+        if (operation.kind === "create") {
+          if (current.exists)
+            throw new SdkError("CHANGE_CONFLICT", "Create target now exists.", {
+              details: { path: operation.resource.path },
+            });
+        } else if (
+          !current.exists ||
+          current.version?.value !== operation.baseVersion.value
+        ) {
+          throw new SdkError(
+            "CHANGE_CONFLICT",
+            "Change base is stale or missing.",
+            {
+              details: {
+                path: operation.resource.path,
+                expectedVersion: operation.baseVersion.value,
+                actualVersion: current.version?.value ?? "missing",
+              },
+              userAction: "Review a new proposal against current content.",
+            },
+          );
+        }
+        inspected.push(current);
+      }
+
+      await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
+      await chmod(resolve(this.#root, ".ai-code-assistant"), 0o700);
+      await chmod(stateDirectory, 0o700);
+      const staged = [];
+      for (const [index, operation] of proposal.operations.entries()) {
+        if (operation.kind === "delete") {
+          staged.push(undefined);
+          continue;
+        }
+        const stagePath = resolve(
+          stateDirectory,
+          `${proposal.digest}-${index}-${randomUUID()}.stage`,
+        );
+        const target = resolve(
+          this.#root,
+          ...operation.resource.path.split("/"),
+        );
+        const mode =
+          operation.kind === "create"
+            ? 0o600
+            : (await stat(target)).mode & 0o777;
+        await writeFile(stagePath, operation.content, {
+          encoding: "utf8",
+          flag: "wx",
+          mode,
+        });
+        staged.push(stagePath);
+      }
+      const journal: ChangeJournal = {
+        schemaVersion: 1,
+        proposalId: proposal.id,
+        digest: proposal.digest,
+        workspaceId: proposal.workspaceId,
+        status: "applying",
+        completed: 0,
+        operations: proposal.operations.map((operation, index) => ({
+          kind: operation.kind,
+          path: operation.resource.path,
+          ...(inspected[index]?.content === undefined
+            ? {}
+            : { beforeContent: inspected[index].content }),
+          ...(inspected[index]?.version === undefined
+            ? {}
+            : { beforeVersion: inspected[index].version }),
+        })),
+      };
+      await this.#writeJournal(journalPath, journal);
+
+      const receipts = [];
+      try {
+        for (const [index, operation] of proposal.operations.entries()) {
+          const current = await this.inspectChange({
+            resource: operation.resource,
+          });
+          const candidate = resolve(
+            this.#root,
+            ...operation.resource.path.split("/"),
+          );
+          if (operation.kind === "create") {
+            if (current.exists)
+              throw new SdkError(
+                "CHANGE_CONFLICT",
+                "Create target changed after preflight.",
+                { details: { path: operation.resource.path } },
+              );
+            const stagePath = staged[index];
+            if (!stagePath)
+              throw new SdkError(
+                "INTERNAL_ERROR",
+                "Staged content is missing.",
+              );
+            await link(stagePath, candidate);
+            await unlink(stagePath);
+          } else {
+            if (current.version?.value !== operation.baseVersion.value)
+              throw new SdkError(
+                "CHANGE_CONFLICT",
+                "Change target changed after preflight.",
+                { details: { path: operation.resource.path } },
+              );
+            if (operation.kind === "delete") await unlink(candidate);
+            else {
+              const stagePath = staged[index];
+              if (!stagePath)
+                throw new SdkError(
+                  "INTERNAL_ERROR",
+                  "Staged content is missing.",
+                );
+              await rename(stagePath, candidate);
+            }
+          }
+          const after =
+            operation.kind === "delete"
+              ? undefined
+              : await this.inspectChange({ resource: operation.resource });
+          const journalOperation = journal.operations[index];
+          if (!journalOperation)
+            throw new SdkError(
+              "INTERNAL_ERROR",
+              "Journal operation is missing.",
+            );
+          if (after?.version !== undefined)
+            journalOperation.afterVersion = after.version;
+          journal.completed = index + 1;
+          receipts.push({
+            schemaVersion: 1 as const,
+            kind: operation.kind,
+            resource: operation.resource,
+            status: "applied" as const,
+            ...(inspected[index]?.version === undefined
+              ? {}
+              : { beforeVersion: inspected[index].version }),
+            ...(after?.version === undefined
+              ? {}
+              : { afterVersion: after.version }),
+          });
+          await this.#writeJournal(journalPath, journal);
+        }
+      } catch (error) {
+        journal.status = receipts.length === 0 ? "applying" : "partial";
+        await this.#writeJournal(journalPath, journal);
+        for (const stagePath of staged) {
+          if (stagePath) await unlink(stagePath).catch(() => undefined);
+        }
+        if (receipts.length === 0) throw error;
+        return Object.freeze({
+          schemaVersion: 1,
+          proposalId: proposal.id,
+          digest: proposal.digest,
+          status: "partial",
+          operations: Object.freeze(receipts),
+        });
+      }
+      journal.status = "applied";
+      await this.#writeJournal(journalPath, journal);
+      return Object.freeze({
+        schemaVersion: 1,
+        proposalId: proposal.id,
+        digest: proposal.digest,
+        status: "applied",
+        operations: Object.freeze(receipts),
+      });
+    } catch (error) {
+      throw filesystemError(error, ".");
+    } finally {
+      this.#writeActive = false;
+    }
+  }
+
+  async #writeJournal(path: string, journal: ChangeJournal): Promise<void> {
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    await writeFile(temporary, `${JSON.stringify(journal)}\n`, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
+    await rename(temporary, path);
+  }
+
+  async #readJournal(path: string): Promise<ChangeJournal | undefined> {
+    try {
+      const parsed = JSON.parse(await readFile(path, "utf8")) as ChangeJournal;
+      if (
+        parsed?.schemaVersion !== 1 ||
+        typeof parsed.proposalId !== "string" ||
+        typeof parsed.digest !== "string" ||
+        parsed.workspaceId !== this.workspaceId ||
+        !["applying", "applied", "partial"].includes(parsed.status) ||
+        !Number.isSafeInteger(parsed.completed) ||
+        !Array.isArray(parsed.operations)
+      )
+        throw new SdkError(
+          "ADAPTER_FAILURE",
+          "Change application journal is invalid.",
+        );
+      return parsed;
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        return undefined;
+      throw filesystemError(error, ".ai-code-assistant/change-journal");
     }
   }
 

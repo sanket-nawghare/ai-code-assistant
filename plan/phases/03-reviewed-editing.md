@@ -13,11 +13,11 @@ Deliverables: patch proposals, review events, guarded application, recovery rece
 
 ## 03.B — Apply with conflict checks
 
-- [ ] **P03.B.1:** Bind approval to proposal digest, run, workspace, path set, and base versions; implement approve-once and deny behavior.
-- [ ] **P03.B.2:** Preflight all operations, check write policy and current content, and acquire the workspace write guard before mutation.
-- [ ] **P03.B.3:** Stage writes safely where supported, journal multi-file progress, and produce exact application receipts. Do not claim cross-file atomicity.
-- [ ] **P03.B.4:** Preserve dirty and untracked user files; reject stale bases and conflicting create/delete operations with actionable error details.
-- [ ] **P03.B.5:** Prevent approval replay and duplicate application even if the host resends a response or the process restarts.
+- [x] **P03.B.1:** Bind approval to proposal digest, run, workspace, path set, and base versions; implement approve-once and deny behavior. Evidence: approval tests verify immutable proposal/run/workspace/path/base bindings, approve-once idempotence, contradictory duplicate rejection, and denial without writes.
+- [x] **P03.B.2:** Preflight all operations, check write policy and current content, and acquire the workspace write guard before mutation. Evidence: local-workspace tests verify all-target preflight, policy and version checks, zero mutation on a later stale target, and concurrent-writer rejection.
+- [x] **P03.B.3:** Stage writes safely where supported, journal multi-file progress, and produce exact application receipts. Do not claim cross-file atomicity. Evidence: create/update/delete tests verify staged mutations, restrictive journal permissions, per-operation progress, exact before/after receipts, and core application of the approved proposal only.
+- [x] **P03.B.4:** Preserve dirty and untracked user files; reject stale bases and conflicting create/delete operations with actionable error details. Evidence: conflict tests preserve unrelated dirty/untracked content, retain user-created targets, report missing/stale versions with review guidance, and reject a post-review escaping symlink without touching its target.
+- [x] **P03.B.5:** Prevent approval replay and duplicate application even if the host resends a response or the process restarts. Evidence: approval state-machine tests reject contradictory replay while returning identical duplicates idempotently; durable-journal tests reject the same application after reopening the workspace adapter.
 
 ## 03.C — Recover and report
 
