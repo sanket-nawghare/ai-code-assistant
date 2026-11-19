@@ -43,6 +43,8 @@ import {
   type WorkspaceReadRequest,
   type WorkspaceReadResult,
   type WorkspaceReconcileChangesResult,
+  type WorkspaceRecoverChangeReceipt,
+  type WorkspaceRecoverChangeRequest,
   type WorkspaceResourceReference,
   type WorkspaceSearchMatch,
   type WorkspaceSearchRequest,
@@ -88,7 +90,7 @@ interface ChangeJournal {
   proposalId: string;
   digest: string;
   workspaceId: string;
-  status: "applying" | "applied" | "partial";
+  status: "applying" | "applied" | "partial" | "recovered";
   completed: number;
   operations: ChangeJournalOperation[];
 }
@@ -761,7 +763,9 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
         typeof parsed.proposalId !== "string" ||
         typeof parsed.digest !== "string" ||
         parsed.workspaceId !== this.workspaceId ||
-        !["applying", "applied", "partial"].includes(parsed.status) ||
+        !["applying", "applied", "partial", "recovered"].includes(
+          parsed.status,
+        ) ||
         !Number.isSafeInteger(parsed.completed) ||
         !Array.isArray(parsed.operations)
       )
@@ -824,7 +828,12 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
     for (const name of names) {
       const path = resolve(directory, name);
       const journal = await this.#readJournal(path);
-      if (!journal || journal.status === "applied") continue;
+      if (
+        !journal ||
+        journal.status === "applied" ||
+        journal.status === "recovered"
+      )
+        continue;
       let fullyApplied = true;
       for (const operation of journal.operations) {
         const inspected = await this.inspectChange({
@@ -850,6 +859,160 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
       schemaVersion: 1,
       recoveries: Object.freeze(recoveries),
     });
+  }
+
+  async recoverChange(
+    request: WorkspaceRecoverChangeRequest,
+  ): Promise<WorkspaceRecoverChangeReceipt> {
+    const recovery = request?.recovery;
+    if (
+      !recovery ||
+      recovery.workspaceId !== this.workspaceId ||
+      recovery.id !== `recovery:${recovery.digest}`
+    )
+      throw new SdkError(
+        "RECOVERY_CONFLICT",
+        "Recovery reference is not bound to this workspace.",
+      );
+    if (this.#writeActive)
+      throw new SdkError(
+        "WORKSPACE_CONFLICT",
+        "Another workspace change is already active.",
+      );
+    this.#writeActive = true;
+    try {
+      const directory = resolve(
+        this.#root,
+        ".ai-code-assistant",
+        "change-journal",
+      );
+      const journalPath = resolve(directory, `${recovery.digest}.json`);
+      const journal = await this.#readJournal(journalPath);
+      if (
+        !journal ||
+        journal.proposalId !== recovery.proposalId ||
+        journal.digest !== recovery.digest ||
+        journal.workspaceId !== recovery.workspaceId ||
+        JSON.stringify(
+          journal.operations.map((operation) => operation.path),
+        ) !== JSON.stringify(recovery.affectedPaths) ||
+        journal.status === "applied" ||
+        journal.status === "recovered"
+      )
+        throw new SdkError(
+          "RECOVERY_CONFLICT",
+          "Recovery journal does not match an interrupted change.",
+        );
+
+      const preflight = [];
+      for (const operation of journal.operations) {
+        const resource = this.resource(operation.path);
+        const current = await this.inspectChange({ resource });
+        const baseMatches =
+          operation.kind === "create"
+            ? !current.exists
+            : current.exists &&
+              current.version?.value === operation.beforeVersion?.value;
+        const postMatches =
+          operation.kind === "delete"
+            ? !current.exists
+            : current.exists &&
+              (operation.afterVersion === undefined
+                ? current.content === operation.afterContent
+                : current.version?.value === operation.afterVersion.value);
+        if (!baseMatches && !postMatches)
+          throw new SdkError(
+            "RECOVERY_CONFLICT",
+            "Recovery would overwrite newer workspace content.",
+            {
+              details: {
+                path: operation.path,
+                expectedPostVersion:
+                  operation.afterVersion?.value ?? "recorded-content",
+                actualVersion: current.version?.value ?? "missing",
+              },
+              userAction:
+                "Preserve the newer content and resolve this path manually.",
+            },
+          );
+        preflight.push({ operation, resource, current, restore: postMatches });
+      }
+
+      const staged: Array<string | undefined> = [];
+      for (const [index, item] of preflight.entries()) {
+        if (
+          !item.restore ||
+          item.operation.kind === "create" ||
+          item.operation.beforeContent === undefined
+        ) {
+          staged.push(undefined);
+          continue;
+        }
+        const stagePath = resolve(
+          directory,
+          `${journal.digest}-recover-${index}-${randomUUID()}.stage`,
+        );
+        const target = resolve(this.#root, ...item.operation.path.split("/"));
+        const mode = item.current.exists
+          ? (await stat(target)).mode & 0o777
+          : 0o600;
+        await writeFile(stagePath, item.operation.beforeContent, {
+          encoding: "utf8",
+          flag: "wx",
+          mode,
+        });
+        staged.push(stagePath);
+      }
+
+      const receipts = [];
+      for (const [index, item] of preflight.entries()) {
+        let action: "unchanged" | "restored" | "removed" = "unchanged";
+        if (item.restore) {
+          const target = resolve(this.#root, ...item.operation.path.split("/"));
+          if (item.operation.kind === "create") {
+            await unlink(target);
+            action = "removed";
+          } else {
+            const stagePath = staged[index];
+            if (!stagePath)
+              throw new SdkError(
+                "INTERNAL_ERROR",
+                "Recovery staging content is missing.",
+              );
+            if (item.operation.kind === "delete") {
+              await link(stagePath, target);
+              await unlink(stagePath);
+            } else await rename(stagePath, target);
+            action = "restored";
+          }
+        }
+        const after = await this.inspectChange({ resource: item.resource });
+        receipts.push({
+          schemaVersion: 1 as const,
+          resource: item.resource,
+          action,
+          ...(item.current.version === undefined
+            ? {}
+            : { beforeRecoveryVersion: item.current.version }),
+          ...(after.version === undefined
+            ? {}
+            : { afterRecoveryVersion: after.version }),
+        });
+      }
+      journal.status = "recovered";
+      await this.#writeJournal(journalPath, journal);
+      return Object.freeze({
+        schemaVersion: 1,
+        recoveryId: recovery.id,
+        digest: recovery.digest,
+        status: "recovered",
+        operations: Object.freeze(receipts),
+      });
+    } catch (error) {
+      throw filesystemError(error, ".ai-code-assistant/change-journal");
+    } finally {
+      this.#writeActive = false;
+    }
   }
 
   async gitState(): Promise<WorkspaceGitState> {

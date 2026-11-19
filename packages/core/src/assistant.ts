@@ -212,6 +212,7 @@ class FoundationRun implements RunHandle {
   #usage: UsageSummary = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   #references: readonly ContextReference[] = [];
   #changes: readonly ChangeResult[] = [];
+  #recoveries: RunResult["recoveries"] = [];
 
   constructor(
     sessionId: string,
@@ -286,6 +287,67 @@ class FoundationRun implements RunHandle {
       this.#finish("cancelled", "Run cancelled before provider invocation.");
       return;
     }
+    if (this.#input.recovery !== undefined) {
+      this.#startElapsedTimer();
+      try {
+        const reference = this.#input.recovery.reference;
+        const capabilities = await this.#workspace.capabilities(
+          this.#workspaceId,
+        );
+        if (
+          !capabilities.write ||
+          !this.#workspace.recoverChange ||
+          reference.workspaceId !== this.#workspaceId
+        )
+          throw new SdkError(
+            "UNSUPPORTED_CAPABILITY",
+            "Workspace recovery is not available for this reference.",
+          );
+        const approval = await createApprovalRequest({
+          operationId: reference.id,
+          sessionId: this.#sessionId,
+          runId: this.id,
+          kind: "change.recover",
+          payload: {
+            summary: "Recover an interrupted reviewed change",
+            effect: {
+              recoveryId: reference.id,
+              proposalDigest: reference.digest,
+              workspaceId: reference.workspaceId,
+              paths: JSON.stringify(reference.affectedPaths),
+              completedOperations: String(reference.completedOperations),
+            },
+          },
+          expiresInMs: this.#input.recovery.approvalExpiresMs ?? 300_000,
+        });
+        const outcomePromise = this.#approvals.add(approval);
+        this.#emitControl("approval.requested", approval);
+        const outcome = await outcomePromise;
+        if (outcome !== "approved") {
+          const denied = new SdkError(
+            outcome === "expired" ? "APPROVAL_EXPIRED" : "APPROVAL_DENIED",
+            outcome === "expired"
+              ? "Recovery approval expired."
+              : "Recovery approval was denied.",
+          );
+          this.#finish("denied", denied.message, denied);
+          return;
+        }
+        const receipt = await this.#workspace.recoverChange({
+          recovery: reference,
+        });
+        this.#recoveries = [receipt];
+        this.#emitControl("patch.recovered", { receipt });
+        this.#finish(
+          "completed",
+          `Recovered interrupted change ${reference.proposalId}.`,
+        );
+      } catch (error) {
+        const sdkError = normalizeError(error);
+        this.#finish("failed", sdkError.message, sdkError);
+      }
+      return;
+    }
     if (this.#limits.modelCalls < 1) {
       this.#finish(
         "failed",
@@ -297,14 +359,7 @@ class FoundationRun implements RunHandle {
       );
       return;
     }
-    this.#timer = setTimeout(() => {
-      this.#budgetError = new SdkError(
-        "RESOURCE_LIMIT_EXCEEDED",
-        "Run elapsed-time budget was exceeded.",
-      );
-      this.#approvals.revokeAll();
-      this.#abortController.abort(this.#budgetError);
-    }, this.#limits.elapsedMs);
+    this.#startElapsedTimer();
 
     let output = "";
     try {
@@ -702,6 +757,17 @@ class FoundationRun implements RunHandle {
     }
   }
 
+  #startElapsedTimer(): void {
+    this.#timer = setTimeout(() => {
+      this.#budgetError = new SdkError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        "Run elapsed-time budget was exceeded.",
+      );
+      this.#approvals.revokeAll();
+      this.#abortController.abort(this.#budgetError);
+    }, this.#limits.elapsedMs);
+  }
+
   #finish(
     status: RunResult["status"],
     summary: string,
@@ -718,6 +784,7 @@ class FoundationRun implements RunHandle {
       summary,
       references: this.#references,
       changes: this.#changes,
+      recoveries: this.#recoveries,
       commands: [],
       usage: { ...this.#usage },
       warnings: [],
@@ -856,6 +923,28 @@ class FoundationSession implements Session {
           "Editing requires repository context, a valid mode, and a positive approval expiry.",
         );
       }
+    }
+    if (input.recovery !== undefined) {
+      const reference = input.recovery?.reference;
+      if (
+        input.context !== undefined ||
+        input.editing !== undefined ||
+        typeof input.recovery !== "object" ||
+        input.recovery === null ||
+        !reference ||
+        reference.schemaVersion !== 1 ||
+        typeof reference.id !== "string" ||
+        typeof reference.digest !== "string" ||
+        typeof reference.workspaceId !== "string" ||
+        !Array.isArray(reference.affectedPaths) ||
+        (input.recovery.approvalExpiresMs !== undefined &&
+          (!Number.isSafeInteger(input.recovery.approvalExpiresMs) ||
+            input.recovery.approvalExpiresMs < 1))
+      )
+        throw new SdkError(
+          "INVALID_INPUT",
+          "Recovery requires one valid reference and a positive approval expiry.",
+        );
     }
     requireRecordOfStrings(input.metadata, "Run metadata");
     const limits = resolveRunLimits(this.#limits, input.limits);

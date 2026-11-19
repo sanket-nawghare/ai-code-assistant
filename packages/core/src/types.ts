@@ -316,6 +316,26 @@ export interface WorkspaceReconcileChangesResult {
   recoveries: readonly ChangeRecoveryReference[];
 }
 
+export interface WorkspaceRecoverChangeRequest {
+  recovery: ChangeRecoveryReference;
+}
+
+export interface WorkspaceRecoveryOperationReceipt {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  action: "restored" | "removed" | "unchanged";
+  beforeRecoveryVersion?: WorkspaceFileVersion;
+  afterRecoveryVersion?: WorkspaceFileVersion;
+}
+
+export interface WorkspaceRecoverChangeReceipt {
+  schemaVersion: 1;
+  recoveryId: string;
+  digest: string;
+  status: "recovered";
+  operations: readonly WorkspaceRecoveryOperationReceipt[];
+}
+
 export interface ValidatedChangeOperations {
   schemaVersion: 1;
   workspaceId: string;
@@ -392,6 +412,9 @@ export interface WorkspaceAdapter extends DisposableAdapter {
     request: WorkspaceApplyChangeRequest,
   ): Promise<WorkspaceApplyChangeReceipt>;
   reconcileChanges?(): Promise<WorkspaceReconcileChangesResult>;
+  recoverChange?(
+    request: WorkspaceRecoverChangeRequest,
+  ): Promise<WorkspaceRecoverChangeReceipt>;
 }
 
 export interface ContextSelectionLimits {
@@ -578,7 +601,10 @@ export interface ResourceLimits {
 
 export type Ownership = "borrowed" | "owned";
 
-export type ApprovalKind = "change.apply" | "command.execute";
+export type ApprovalKind =
+  | "change.apply"
+  | "change.recover"
+  | "command.execute";
 
 export type ApprovalDecision =
   | { decision: "approve_once" }
@@ -636,10 +662,16 @@ export interface StartRunInput {
   metadata?: Readonly<Record<string, string>>;
   context?: RepositoryContextOptions;
   editing?: EditingRunOptions;
+  recovery?: RecoveryRunOptions;
 }
 
 export interface EditingRunOptions {
   mode: "preview" | "apply";
+  approvalExpiresMs?: number;
+}
+
+export interface RecoveryRunOptions {
+  reference: ChangeRecoveryReference;
   approvalExpiresMs?: number;
 }
 
@@ -666,6 +698,7 @@ export interface RunResult {
   summary: string;
   references: readonly ContextReference[];
   changes: readonly ChangeResult[];
+  recoveries: readonly WorkspaceRecoverChangeReceipt[];
   commands: readonly never[];
   usage: UsageSummary;
   warnings: readonly string[];
@@ -699,6 +732,7 @@ export type RunEvent =
   | EventBase<"message.completed", { text: string }>
   | EventBase<"patch.proposed", { proposal: ChangeProposal }>
   | EventBase<"patch.applied", { receipt: WorkspaceApplyChangeReceipt }>
+  | EventBase<"patch.recovered", { receipt: WorkspaceRecoverChangeReceipt }>
   | EventBase<"usage.updated", UsageSummary>
   | EventBase<"approval.requested", ApprovalRequest>
   | EventBase<
