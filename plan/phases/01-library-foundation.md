@@ -24,7 +24,7 @@ Delivery plan: [dependency-ordered issue backlog, ownership, and estimates](../p
 
 - [x] **P01.C.1:** Implement the chosen provider adapter, normalizing streamed output, tool-call assembly, errors, cancellation, and available usage metadata. Evidence: adapter contract tests cover fragmented SSE text, assembled JSON tool arguments, normalized usage, sanitized HTTP failures, malformed streams, and abort propagation.
 - [x] **P01.C.2:** Add capability checks and bounded transient retries. Do not expose credentials or vendor-specific response objects in SDK events. Evidence: lifecycle and adapter tests verify required streaming, neutral capability reporting, capped transient retries, no authentication/stream retries, and sanitized errors.
-- [ ] **P01.C.3:** Build a minimal CLI with configuration loading, provider credential injection, event rendering, and interrupt handling. Define machine-readable output and stable exit statuses.
+- [x] **P01.C.3:** Build a minimal CLI with configuration loading, provider credential injection, event rendering, and interrupt handling. Define machine-readable output and stable exit statuses. Evidence: CLI tests verify `.env` configuration, wrapper injection, human and JSON-lines rendering, secret-safe failures, and stable exit mappings; command smoke checks cover help and invalid-provider status 2.
 - [ ] **P01.C.4:** Build `examples/embedded-host` against public exports only. Drive it without stdin/stdout and use asynchronous simulated approvals.
 - [ ] **P01.C.5:** Write lifecycle/API documentation and test error, cancellation, disposal, slow consumer, and host disconnect behavior.
 - [ ] **P01.C.6:** Run the accepted baseline protocol and freeze initial latency, memory, usage, and cost budgets before Phase 02.

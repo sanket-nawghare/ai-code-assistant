@@ -5,6 +5,9 @@
   "type": "module",
   "sideEffects": false,
   "types": "./dist/index.d.ts",
+  "bin": {
+    "ai-code-assistant": "./dist/bin.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
