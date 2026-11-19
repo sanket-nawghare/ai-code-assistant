@@ -39,7 +39,7 @@ test("normalizes fragmented text, usage, and assembled tool calls", async () => 
         'lo"}}\n\ndata: {"event_type":"step.start","step":{"id":"call-1","type":"function_call","name":"inspect"}}\n\n',
         'data: {"event_type":"step.delta","delta":{"type":"arguments_delta","arguments":"{\\"path\\":"}}\n\n',
         'data: {"event_type":"step.delta","delta":{"type":"arguments_delta","arguments":"\\"src/index.ts\\"}"}}\n\n',
-        'data: {"event_type":"interaction.completed","interaction":{"status":"completed","usage":{"total_input_tokens":10,"total_output_tokens":4,"total_tokens":14}}}\n\n',
+        'data: {"event_type":"interaction.completed","interaction":{"status":"completed","usage":{"total_input_tokens":10,"total_cached_tokens":2,"total_output_tokens":4,"total_thought_tokens":1,"total_tokens":15}}}\n\n',
       ]);
     },
   });
@@ -48,7 +48,13 @@ test("normalizes fragmented text, usage, and assembled tool calls", async () => 
     { type: "text.delta", text: "hello" },
     {
       type: "usage",
-      usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14 },
+      usage: {
+        inputTokens: 10,
+        outputTokens: 4,
+        totalTokens: 15,
+        cachedInputTokens: 2,
+        thoughtTokens: 1,
+      },
     },
     {
       type: "tool.call",
@@ -64,6 +70,10 @@ test("normalizes fragmented text, usage, and assembled tool calls", async () => 
     input: "hello",
     stream: true,
     store: false,
+    generation_config: {
+      max_output_tokens: 512,
+      thinking_level: "low",
+    },
   });
 });
 
@@ -76,6 +86,14 @@ test("reports provider-neutral capabilities", async () => {
     cancellation: true,
     usageMetadata: true,
   });
+});
+
+test("rejects output limits above the reviewed model maximum", () => {
+  assert.throws(
+    () =>
+      new GeminiProvider({ apiKey: "test-secret", maxOutputTokens: 65_537 }),
+    { code: "INVALID_CONFIGURATION" },
+  );
 });
 
 test("retries bounded transient failures before streaming", async () => {
@@ -94,6 +112,7 @@ test("retries bounded transient failures before streaming", async () => {
   });
   assert.deepEqual(await collect(provider), [{ type: "completed" }]);
   assert.equal(attempts, 3);
+  assert.deepEqual(provider.diagnostics(), { attempts: 3, retries: 2 });
 });
 
 test("does not retry authentication or stream failures", async () => {

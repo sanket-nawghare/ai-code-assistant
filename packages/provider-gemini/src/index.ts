@@ -19,7 +19,13 @@ export interface GeminiProviderOptions {
   timeoutMs?: number;
   maxRetries?: number;
   retryBaseMs?: number;
+  maxOutputTokens?: number;
   fetch?: typeof globalThis.fetch;
+}
+
+export interface GeminiRequestDiagnostics {
+  attempts: number;
+  retries: number;
 }
 
 interface GeminiEvent {
@@ -73,6 +79,17 @@ function retryDelay(value: number | undefined): number {
   return candidate;
 }
 
+function outputTokenLimit(value: number | undefined): number {
+  const candidate = value ?? 512;
+  if (!Number.isSafeInteger(candidate) || candidate < 1 || candidate > 65_536) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "Gemini maxOutputTokens must be an integer from 1 through 65536.",
+    );
+  }
+  return candidate;
+}
+
 function requiredSecret(value: string): string {
   if (value.trim().length === 0) {
     throw new SdkError(
@@ -108,10 +125,19 @@ function normalizeUsage(value: Record<string, unknown>): UsageSummary {
   const outputTokens = numberField(
     value.total_output_tokens ?? value.completion_tokens ?? value.output_tokens,
   );
+  const cachedInputTokens =
+    value.total_cached_tokens ?? value.cached_input_tokens;
+  const thoughtTokens = value.total_thought_tokens;
   return {
     inputTokens,
     outputTokens,
     totalTokens: numberField(value.total_tokens, inputTokens + outputTokens),
+    ...(typeof cachedInputTokens === "number"
+      ? { cachedInputTokens: numberField(cachedInputTokens) }
+      : {}),
+    ...(typeof thoughtTokens === "number"
+      ? { thoughtTokens: numberField(thoughtTokens) }
+      : {}),
   };
 }
 
@@ -259,7 +285,9 @@ export class GeminiProvider implements ProviderAdapter {
   readonly #timeoutMs: number;
   readonly #maxRetries: number;
   readonly #retryBaseMs: number;
+  readonly #maxOutputTokens: number;
   readonly #fetch: typeof globalThis.fetch;
+  #lastDiagnostics: GeminiRequestDiagnostics = { attempts: 0, retries: 0 };
 
   constructor(options: GeminiProviderOptions) {
     this.#apiKey = requiredSecret(options.apiKey);
@@ -271,6 +299,7 @@ export class GeminiProvider implements ProviderAdapter {
     this.#timeoutMs = positiveInteger(options.timeoutMs, 30_000);
     this.#maxRetries = retryCount(options.maxRetries);
     this.#retryBaseMs = retryDelay(options.retryBaseMs);
+    this.#maxOutputTokens = outputTokenLimit(options.maxOutputTokens);
     this.#fetch = options.fetch ?? globalThis.fetch;
   }
 
@@ -284,6 +313,10 @@ export class GeminiProvider implements ProviderAdapter {
     };
   }
 
+  diagnostics(): GeminiRequestDiagnostics {
+    return { ...this.#lastDiagnostics };
+  }
+
   async *stream(
     request: ProviderRequest,
     signal: AbortSignal,
@@ -292,6 +325,7 @@ export class GeminiProvider implements ProviderAdapter {
     const requestSignal = AbortSignal.any([signal, timeoutSignal]);
     let response: Response | undefined;
     for (let attempt = 0; attempt <= this.#maxRetries; attempt += 1) {
+      this.#lastDiagnostics = { attempts: attempt + 1, retries: attempt };
       try {
         response = await this.#fetch(this.#endpoint, {
           method: "POST",
@@ -304,6 +338,10 @@ export class GeminiProvider implements ProviderAdapter {
             input: request.input,
             stream: true,
             store: false,
+            generation_config: {
+              max_output_tokens: this.#maxOutputTokens,
+              thinking_level: "low",
+            },
           }),
           signal: requestSignal,
         });

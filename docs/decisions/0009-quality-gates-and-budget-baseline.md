@@ -103,6 +103,29 @@ Exact default values for the general SDK limits are a Phase 01 baseline output.
 Security limits such as no unapproved effects, no workspace escape, and no
 secret disclosure are absolute and are never relaxed by performance data.
 
+## Phase 01 frozen budgets
+
+The [2026-11-19 foundation baseline](../../evaluation/baselines/phase-01-foundation-2026-11-19.md)
+completed the accepted protocol and freezes the initial regression budgets:
+
+| Measure | Deterministic/local | Live provider |
+| --- | ---: | ---: |
+| First useful event | 25 ms | 10,000 ms |
+| Total duration | 25 ms | 15,000 ms |
+| Peak RSS | 80 MiB | 128 MiB |
+| Event bytes | 20 KiB | 4 KiB |
+| Delivered output bytes | 1 KiB | 256 bytes |
+| Input tokens | 1,024 | 256 |
+| Output/thought tokens | 640 | 32 |
+| Cancellation completion | 1 ms | 1,000 ms |
+| Retries | 0 | 2 |
+| Paid-tier-equivalent cost | Not applicable | USD 0.02/run; USD 0.06/3-run suite |
+
+All deterministic ceilings exceed the observed p95 by at least 20%. Live
+ceilings remain deliberately wider because three samples characterize the
+configured check, not provider-wide latency. Repository selection remains zero
+until the Phase 02 reader replaces the metadata-only fixture proxies.
+
 ## Verification and evidence
 
 - The 20-task manifest maps each task to its required evidence and pass rule.

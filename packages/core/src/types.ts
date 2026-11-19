@@ -228,6 +228,8 @@ export interface UsageSummary {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  cachedInputTokens?: number;
+  thoughtTokens?: number;
 }
 
 export interface RunResult {
