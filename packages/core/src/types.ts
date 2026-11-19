@@ -12,6 +12,11 @@ export type SdkErrorCode =
   | "TOOL_INVALID_REQUEST"
   | "TOOL_NOT_ALLOWED"
   | "TOOL_REPEATED_CALL"
+  | "CHANGE_INVALID"
+  | "CHANGE_CONFLICT"
+  | "CHANGE_ALREADY_APPLIED"
+  | "CHANGE_PARTIAL_FAILURE"
+  | "RECOVERY_CONFLICT"
   | "PROVIDER_AUTHENTICATION"
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_TIMEOUT"
@@ -185,6 +190,174 @@ export interface WorkspaceGitState {
     | "git-unavailable";
 }
 
+export interface ChangeCreateOperation {
+  schemaVersion: 1;
+  kind: "create";
+  resource: WorkspaceResourceReference;
+  content: string;
+}
+
+export interface ChangeUpdateOperation {
+  schemaVersion: 1;
+  kind: "update";
+  resource: WorkspaceResourceReference;
+  baseVersion: WorkspaceFileVersion;
+  content: string;
+}
+
+export interface ChangeDeleteOperation {
+  schemaVersion: 1;
+  kind: "delete";
+  resource: WorkspaceResourceReference;
+  baseVersion: WorkspaceFileVersion;
+}
+
+export type ChangeOperation =
+  | ChangeCreateOperation
+  | ChangeUpdateOperation
+  | ChangeDeleteOperation;
+
+export interface ChangeDisplayDiff {
+  resource: WorkspaceResourceReference;
+  unified: string;
+}
+
+export interface ChangeProposal {
+  schemaVersion: 1;
+  id: string;
+  workspaceId: string;
+  rationale: string;
+  operations: readonly ChangeOperation[];
+  affectedPaths: readonly string[];
+  diffs: readonly ChangeDisplayDiff[];
+  digest: string;
+  createdAt: string;
+}
+
+export type ChangeResultStatus =
+  | "proposed"
+  | "applied"
+  | "denied"
+  | "conflicted"
+  | "partial"
+  | "recovered";
+
+export interface ChangeResult {
+  schemaVersion: 1;
+  proposal: ChangeProposal;
+  status: ChangeResultStatus;
+  validation: ChangeValidationResult;
+  receipt?: WorkspaceApplyChangeReceipt;
+}
+
+export interface ChangeValidationResult {
+  status: "not-run";
+  reason: string;
+}
+
+export interface CreateChangeProposalInput {
+  workspaceId: string;
+  rationale: string;
+  operations: readonly ChangeOperation[];
+  diffs: readonly ChangeDisplayDiff[];
+}
+
+export interface ModelChangeOperation {
+  kind: "create" | "update" | "delete";
+  path: string;
+  content?: string;
+}
+
+export interface ModelChangeProposal {
+  rationale: string;
+  operations: readonly ModelChangeOperation[];
+}
+
+export interface WorkspaceInspectChangeRequest {
+  resource: WorkspaceResourceReference;
+}
+
+export interface WorkspaceInspectChangeResult {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  exists: boolean;
+  version?: WorkspaceFileVersion;
+  content?: string;
+}
+
+export interface WorkspaceApplyChangeRequest {
+  proposal: ChangeProposal;
+}
+
+export interface WorkspaceChangeOperationReceipt {
+  schemaVersion: 1;
+  kind: ChangeOperation["kind"];
+  resource: WorkspaceResourceReference;
+  status: "applied";
+  beforeVersion?: WorkspaceFileVersion;
+  afterVersion?: WorkspaceFileVersion;
+}
+
+export interface WorkspaceApplyChangeReceipt {
+  schemaVersion: 1;
+  proposalId: string;
+  digest: string;
+  status: "applied" | "partial";
+  operations: readonly WorkspaceChangeOperationReceipt[];
+  recovery?: ChangeRecoveryReference;
+}
+
+export interface ChangeRecoveryReference {
+  schemaVersion: 1;
+  id: string;
+  proposalId: string;
+  digest: string;
+  workspaceId: string;
+  completedOperations: number;
+  affectedPaths: readonly string[];
+}
+
+export interface WorkspaceReconcileChangesResult {
+  schemaVersion: 1;
+  recoveries: readonly ChangeRecoveryReference[];
+}
+
+export interface WorkspaceRecoverChangeRequest {
+  recovery: ChangeRecoveryReference;
+}
+
+export interface WorkspaceRecoveryOperationReceipt {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  action: "restored" | "removed" | "unchanged";
+  beforeRecoveryVersion?: WorkspaceFileVersion;
+  afterRecoveryVersion?: WorkspaceFileVersion;
+}
+
+export interface WorkspaceRecoverChangeReceipt {
+  schemaVersion: 1;
+  recoveryId: string;
+  digest: string;
+  status: "recovered";
+  operations: readonly WorkspaceRecoveryOperationReceipt[];
+}
+
+export interface ValidatedChangeOperations {
+  schemaVersion: 1;
+  workspaceId: string;
+  rationale: string;
+  operations: readonly ChangeOperation[];
+  baseContents: Readonly<Record<string, string>>;
+}
+
+export interface ValidateChangeOperationsInput {
+  workspace: WorkspaceAdapter;
+  workspaceId: string;
+  proposal: ModelChangeProposal;
+  maxOperations?: number;
+  maxContentBytes?: number;
+}
+
 export interface ProviderRequest {
   sessionId: string;
   runId: string;
@@ -238,6 +411,16 @@ export interface WorkspaceAdapter extends DisposableAdapter {
   search?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
   read?(request: WorkspaceReadRequest): Promise<WorkspaceReadResult>;
   gitState?(): Promise<WorkspaceGitState>;
+  inspectChange?(
+    request: WorkspaceInspectChangeRequest,
+  ): Promise<WorkspaceInspectChangeResult>;
+  applyChange?(
+    request: WorkspaceApplyChangeRequest,
+  ): Promise<WorkspaceApplyChangeReceipt>;
+  reconcileChanges?(): Promise<WorkspaceReconcileChangesResult>;
+  recoverChange?(
+    request: WorkspaceRecoverChangeRequest,
+  ): Promise<WorkspaceRecoverChangeReceipt>;
 }
 
 export interface ContextSelectionLimits {
@@ -424,7 +607,10 @@ export interface ResourceLimits {
 
 export type Ownership = "borrowed" | "owned";
 
-export type ApprovalKind = "change.apply" | "command.execute";
+export type ApprovalKind =
+  | "change.apply"
+  | "change.recover"
+  | "command.execute";
 
 export type ApprovalDecision =
   | { decision: "approve_once" }
@@ -481,6 +667,18 @@ export interface StartRunInput {
   limits?: Partial<ResourceLimits>;
   metadata?: Readonly<Record<string, string>>;
   context?: RepositoryContextOptions;
+  editing?: EditingRunOptions;
+  recovery?: RecoveryRunOptions;
+}
+
+export interface EditingRunOptions {
+  mode: "preview" | "apply";
+  approvalExpiresMs?: number;
+}
+
+export interface RecoveryRunOptions {
+  reference: ChangeRecoveryReference;
+  approvalExpiresMs?: number;
 }
 
 export interface RepositoryContextOptions {
@@ -505,7 +703,8 @@ export interface RunResult {
   status: RunStatus;
   summary: string;
   references: readonly ContextReference[];
-  changes: readonly never[];
+  changes: readonly ChangeResult[];
+  recoveries: readonly WorkspaceRecoverChangeReceipt[];
   commands: readonly never[];
   usage: UsageSummary;
   warnings: readonly string[];
@@ -537,6 +736,9 @@ export type RunEvent =
     >
   | EventBase<"message.delta", { text: string }>
   | EventBase<"message.completed", { text: string }>
+  | EventBase<"patch.proposed", { proposal: ChangeProposal }>
+  | EventBase<"patch.applied", { receipt: WorkspaceApplyChangeReceipt }>
+  | EventBase<"patch.recovered", { receipt: WorkspaceRecoverChangeReceipt }>
   | EventBase<"usage.updated", UsageSummary>
   | EventBase<"approval.requested", ApprovalRequest>
   | EventBase<

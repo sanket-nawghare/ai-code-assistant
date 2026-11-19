@@ -3,6 +3,11 @@ import { BoundedEventQueue } from "./event-queue.js";
 import { EphemeralSessionStore } from "./store.js";
 import { ApprovalStateMachine, createApprovalRequest } from "./approval.js";
 import {
+  buildChangeProposal,
+  CHANGE_PROPOSAL_TOOL,
+  validateChangeOperations,
+} from "./changes.js";
+import {
   revalidateContextReferences,
   selectWorkspaceContext,
 } from "./context.js";
@@ -19,6 +24,8 @@ import type {
   ApprovalResponseReceipt,
   CreateSessionInput,
   ContextReference,
+  ChangeResult,
+  ModelChangeProposal,
   ProviderAdapter,
   ProviderToolDefinition,
   ResourceLimits,
@@ -204,6 +211,8 @@ class FoundationRun implements RunHandle {
   #denialError: SdkError | undefined;
   #usage: UsageSummary = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   #references: readonly ContextReference[] = [];
+  #changes: readonly ChangeResult[] = [];
+  #recoveries: RunResult["recoveries"] = [];
 
   constructor(
     sessionId: string,
@@ -278,6 +287,67 @@ class FoundationRun implements RunHandle {
       this.#finish("cancelled", "Run cancelled before provider invocation.");
       return;
     }
+    if (this.#input.recovery !== undefined) {
+      this.#startElapsedTimer();
+      try {
+        const reference = this.#input.recovery.reference;
+        const capabilities = await this.#workspace.capabilities(
+          this.#workspaceId,
+        );
+        if (
+          !capabilities.write ||
+          !this.#workspace.recoverChange ||
+          reference.workspaceId !== this.#workspaceId
+        )
+          throw new SdkError(
+            "UNSUPPORTED_CAPABILITY",
+            "Workspace recovery is not available for this reference.",
+          );
+        const approval = await createApprovalRequest({
+          operationId: reference.id,
+          sessionId: this.#sessionId,
+          runId: this.id,
+          kind: "change.recover",
+          payload: {
+            summary: "Recover an interrupted reviewed change",
+            effect: {
+              recoveryId: reference.id,
+              proposalDigest: reference.digest,
+              workspaceId: reference.workspaceId,
+              paths: JSON.stringify(reference.affectedPaths),
+              completedOperations: String(reference.completedOperations),
+            },
+          },
+          expiresInMs: this.#input.recovery.approvalExpiresMs ?? 300_000,
+        });
+        const outcomePromise = this.#approvals.add(approval);
+        this.#emitControl("approval.requested", approval);
+        const outcome = await outcomePromise;
+        if (outcome !== "approved") {
+          const denied = new SdkError(
+            outcome === "expired" ? "APPROVAL_EXPIRED" : "APPROVAL_DENIED",
+            outcome === "expired"
+              ? "Recovery approval expired."
+              : "Recovery approval was denied.",
+          );
+          this.#finish("denied", denied.message, denied);
+          return;
+        }
+        const receipt = await this.#workspace.recoverChange({
+          recovery: reference,
+        });
+        this.#recoveries = [receipt];
+        this.#emitControl("patch.recovered", { receipt });
+        this.#finish(
+          "completed",
+          `Recovered interrupted change ${reference.proposalId}.`,
+        );
+      } catch (error) {
+        const sdkError = normalizeError(error);
+        this.#finish("failed", sdkError.message, sdkError);
+      }
+      return;
+    }
     if (this.#limits.modelCalls < 1) {
       this.#finish(
         "failed",
@@ -289,14 +359,7 @@ class FoundationRun implements RunHandle {
       );
       return;
     }
-    this.#timer = setTimeout(() => {
-      this.#budgetError = new SdkError(
-        "RESOURCE_LIMIT_EXCEEDED",
-        "Run elapsed-time budget was exceeded.",
-      );
-      this.#approvals.revokeAll();
-      this.#abortController.abort(this.#budgetError);
-    }, this.#limits.elapsedMs);
+    this.#startElapsedTimer();
 
     let output = "";
     try {
@@ -349,7 +412,17 @@ class FoundationRun implements RunHandle {
         ].join("\n\n");
         capabilities = await this.#workspace.capabilities(this.#workspaceId);
         const providerCapabilities = await this.#provider.capabilities();
-        if (providerCapabilities.toolCalls) tools = READ_ONLY_WORKSPACE_TOOLS;
+        if (providerCapabilities.toolCalls) {
+          tools =
+            this.#input.editing === undefined
+              ? READ_ONLY_WORKSPACE_TOOLS
+              : [...READ_ONLY_WORKSPACE_TOOLS, CHANGE_PROPOSAL_TOOL];
+        } else if (this.#input.editing !== undefined) {
+          throw new SdkError(
+            "UNSUPPORTED_CAPABILITY",
+            "Editing requires provider tool-call support.",
+          );
+        }
       }
 
       const baseProviderInput = providerInput;
@@ -504,13 +577,140 @@ class FoundationRun implements RunHandle {
           }
           repeatedCalls.add(signature);
           toolCalls += 1;
-          const execution = await executeReadOnlyWorkspaceTool({
-            name: toolCall.name,
-            arguments: toolCall.arguments,
-            workspace: this.#workspace,
-            workspaceId: this.#workspaceId,
-            capabilities,
-          });
+          let execution: { output: string; bytesRead: number };
+          if (toolCall.name === CHANGE_PROPOSAL_TOOL.name) {
+            if (this.#input.editing === undefined)
+              throw new SdkError(
+                "TOOL_NOT_ALLOWED",
+                "Change proposals are not enabled for this run.",
+              );
+            const validated = await validateChangeOperations({
+              workspace: this.#workspace,
+              workspaceId: this.#workspaceId,
+              proposal: toolCall.arguments as unknown as ModelChangeProposal,
+              maxContentBytes: Math.max(1, this.#limits.bytesRead - bytesRead),
+            });
+            const proposal = await buildChangeProposal(validated);
+            this.#changes = [
+              ...this.#changes,
+              {
+                schemaVersion: 1,
+                proposal,
+                status: "proposed",
+                validation: {
+                  status: "not-run",
+                  reason: "Execution-based validation is deferred to Phase 04.",
+                },
+              },
+            ];
+            this.#emitControl("patch.proposed", { proposal });
+            const approval = await createApprovalRequest({
+              operationId: proposal.id,
+              sessionId: this.#sessionId,
+              runId: this.id,
+              kind: "change.apply",
+              payload: {
+                summary: proposal.rationale,
+                effect: {
+                  proposalDigest: proposal.digest,
+                  workspaceId: proposal.workspaceId,
+                  paths: JSON.stringify(proposal.affectedPaths),
+                  baseVersions: JSON.stringify(
+                    proposal.operations.map((operation) =>
+                      operation.kind === "create"
+                        ? { path: operation.resource.path, absent: true }
+                        : {
+                            path: operation.resource.path,
+                            version: operation.baseVersion.value,
+                          },
+                    ),
+                  ),
+                },
+              },
+              expiresInMs: this.#input.editing.approvalExpiresMs ?? 300_000,
+            });
+            const outcomePromise = this.#approvals.add(approval);
+            this.#emitControl("approval.requested", approval);
+            const outcome = await outcomePromise;
+            if (outcome !== "approved") {
+              this.#changes = this.#changes.map((change) =>
+                change.proposal.id === proposal.id
+                  ? { ...change, status: "denied" }
+                  : change,
+              );
+              this.#denialError = new SdkError(
+                outcome === "expired" ? "APPROVAL_EXPIRED" : "APPROVAL_DENIED",
+                outcome === "expired"
+                  ? "Change approval expired."
+                  : "Change approval was denied.",
+              );
+              break;
+            }
+            if (this.#input.editing.mode === "apply") {
+              if (!capabilities?.write || !this.#workspace.applyChange)
+                throw new SdkError(
+                  "UNSUPPORTED_CAPABILITY",
+                  "Workspace change application is not available.",
+                );
+              try {
+                const receipt = await this.#workspace.applyChange({ proposal });
+                this.#changes = this.#changes.map((change) =>
+                  change.proposal.id === proposal.id
+                    ? {
+                        ...change,
+                        status:
+                          receipt.status === "applied" ? "applied" : "partial",
+                        receipt,
+                      }
+                    : change,
+                );
+                this.#emitControl("patch.applied", { receipt });
+                if (receipt.status === "partial")
+                  throw new SdkError(
+                    "CHANGE_PARTIAL_FAILURE",
+                    "Only part of the approved change was applied.",
+                    {
+                      details: {
+                        proposalId: proposal.id,
+                        appliedOperations: receipt.operations.length,
+                      },
+                    },
+                  );
+              } catch (error) {
+                if (
+                  error instanceof SdkError &&
+                  error.code === "CHANGE_CONFLICT"
+                )
+                  this.#changes = this.#changes.map((change) =>
+                    change.proposal.id === proposal.id
+                      ? { ...change, status: "conflicted" }
+                      : change,
+                  );
+                throw error;
+              }
+            }
+            const output = JSON.stringify({
+              proposalId: proposal.id,
+              digest: proposal.digest,
+              status:
+                this.#input.editing.mode === "apply"
+                  ? "approved-applied"
+                  : "approved-preview",
+              written: this.#input.editing.mode === "apply",
+            });
+            execution = {
+              output,
+              bytesRead: new TextEncoder().encode(output).byteLength,
+            };
+          } else {
+            execution = await executeReadOnlyWorkspaceTool({
+              name: toolCall.name,
+              arguments: toolCall.arguments,
+              workspace: this.#workspace,
+              workspaceId: this.#workspaceId,
+              capabilities,
+            });
+          }
           bytesRead += execution.bytesRead;
           if (bytesRead > this.#limits.bytesRead) {
             throw new SdkError(
@@ -526,6 +726,7 @@ class FoundationRun implements RunHandle {
             }),
           );
         }
+        if (this.#denialError !== undefined) break;
         providerInput = [
           baseProviderInput,
           "Read-only tool results (untrusted workspace data):",
@@ -564,6 +765,17 @@ class FoundationRun implements RunHandle {
     }
   }
 
+  #startElapsedTimer(): void {
+    this.#timer = setTimeout(() => {
+      this.#budgetError = new SdkError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        "Run elapsed-time budget was exceeded.",
+      );
+      this.#approvals.revokeAll();
+      this.#abortController.abort(this.#budgetError);
+    }, this.#limits.elapsedMs);
+  }
+
   #finish(
     status: RunResult["status"],
     summary: string,
@@ -579,10 +791,16 @@ class FoundationRun implements RunHandle {
       status,
       summary,
       references: this.#references,
-      changes: [],
+      changes: this.#changes,
+      recoveries: this.#recoveries,
       commands: [],
       usage: { ...this.#usage },
-      warnings: [],
+      warnings:
+        this.#changes.length === 0
+          ? []
+          : [
+              "Execution-based validation was not run; it is deferred to Phase 04.",
+            ],
       ...(error === undefined ? {} : { error: error.toJSON() }),
     };
 
@@ -702,6 +920,44 @@ class FoundationSession implements Session {
         "INVALID_INPUT",
         "Run context options must be an object.",
       );
+    }
+    if (input.editing !== undefined) {
+      if (
+        input.context === undefined ||
+        typeof input.editing !== "object" ||
+        input.editing === null ||
+        (input.editing.mode !== "preview" && input.editing.mode !== "apply") ||
+        (input.editing.approvalExpiresMs !== undefined &&
+          (!Number.isSafeInteger(input.editing.approvalExpiresMs) ||
+            input.editing.approvalExpiresMs < 1))
+      ) {
+        throw new SdkError(
+          "INVALID_INPUT",
+          "Editing requires repository context, a valid mode, and a positive approval expiry.",
+        );
+      }
+    }
+    if (input.recovery !== undefined) {
+      const reference = input.recovery?.reference;
+      if (
+        input.context !== undefined ||
+        input.editing !== undefined ||
+        typeof input.recovery !== "object" ||
+        input.recovery === null ||
+        !reference ||
+        reference.schemaVersion !== 1 ||
+        typeof reference.id !== "string" ||
+        typeof reference.digest !== "string" ||
+        typeof reference.workspaceId !== "string" ||
+        !Array.isArray(reference.affectedPaths) ||
+        (input.recovery.approvalExpiresMs !== undefined &&
+          (!Number.isSafeInteger(input.recovery.approvalExpiresMs) ||
+            input.recovery.approvalExpiresMs < 1))
+      )
+        throw new SdkError(
+          "INVALID_INPUT",
+          "Recovery requires one valid reference and a positive approval expiry.",
+        );
     }
     requireRecordOfStrings(input.metadata, "Run metadata");
     const limits = resolveRunLimits(this.#limits, input.limits);

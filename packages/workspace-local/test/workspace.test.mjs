@@ -4,6 +4,8 @@ import {
   mkdtemp,
   mkdir,
   readFile,
+  readdir,
+  stat,
   symlink,
   unlink,
   writeFile,
@@ -13,6 +15,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+import {
+  buildChangeProposal,
+  validateChangeOperations,
+} from "@ai-code-assistant/core";
 import { openLocalWorkspace } from "@ai-code-assistant/workspace-local";
 
 const execFile = promisify(execFileCallback);
@@ -35,6 +41,16 @@ async function fixture() {
   return root;
 }
 
+async function proposal(workspace, operations) {
+  return buildChangeProposal(
+    await validateChangeOperations({
+      workspace,
+      workspaceId: workspace.workspaceId,
+      proposal: { rationale: "Apply fixture change", operations },
+    }),
+  );
+}
+
 test("binds a canonical root and exposes only relative resources", async () => {
   const root = await fixture();
   const workspace = await openLocalWorkspace({
@@ -45,7 +61,7 @@ test("binds a canonical root and exposes only relative resources", async () => {
   assert.deepEqual(await workspace.capabilities("test-workspace"), {
     contractVersion: 1,
     read: true,
-    write: false,
+    write: true,
     list: true,
     search: true,
     versions: true,
@@ -320,4 +336,392 @@ test("rejects missing and non-directory roots", async () => {
       code: "INVALID_CONFIGURATION",
     },
   );
+});
+
+test("inspects existing and absent change targets while enforcing policy", async () => {
+  const root = await fixture();
+  await writeFile(join(root, ".env"), "SEEDED_SECRET=blocked\n");
+  await writeFile(join(root, "binary.bin"), new Uint8Array([1, 0, 2]));
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "changes",
+  });
+  const existing = await workspace.inspectChange({
+    resource: workspace.resource("src/index.ts"),
+  });
+  assert.equal(existing.exists, true);
+  assert.equal(existing.content, "export const value = 1;\n");
+  assert.match(existing.version.value, /^[a-f0-9]{64}$/);
+  assert.deepEqual(
+    await workspace.inspectChange({
+      resource: workspace.resource("src/new.ts"),
+    }),
+    {
+      schemaVersion: 1,
+      resource: workspace.resource("src/new.ts"),
+      exists: false,
+    },
+  );
+  await assert.rejects(
+    workspace.inspectChange({ resource: workspace.resource(".env") }),
+    { code: "WORKSPACE_EXCLUDED" },
+  );
+  await assert.rejects(
+    workspace.inspectChange({ resource: workspace.resource("binary.bin") }),
+    { code: "WORKSPACE_UNSUPPORTED_FILE" },
+  );
+});
+
+test("preflights every operation under a workspace write guard", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "src", "second.ts"), "export const second = 1;\n");
+  const workspace = await openLocalWorkspace({ root, workspaceId: "apply" });
+  const change = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 2;\n",
+    },
+    {
+      kind: "update",
+      path: "src/second.ts",
+      content: "export const second = 2;\n",
+    },
+  ]);
+  await writeFile(join(root, "src", "second.ts"), "user changed second\n");
+
+  await assert.rejects(workspace.applyChange({ proposal: change }), (error) => {
+    assert.equal(error.code, "CHANGE_CONFLICT");
+    assert.equal(error.details.path, "src/second.ts");
+    assert.equal(error.details.expectedVersion.length, 64);
+    assert.equal(error.details.actualVersion.length, 64);
+    return true;
+  });
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 1;\n",
+  );
+
+  const guarded = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 3;\n",
+    },
+  ]);
+  const originalInspect = workspace.inspectChange.bind(workspace);
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let blocked = true;
+  workspace.inspectChange = async (...args) => {
+    if (blocked) await gate;
+    return originalInspect(...args);
+  };
+  const applying = workspace.applyChange({ proposal: guarded });
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(workspace.applyChange({ proposal: guarded }), {
+    code: "WORKSPACE_CONFLICT",
+  });
+  blocked = false;
+  release();
+  await applying;
+});
+
+test("stages create, update, and delete operations with exact receipts and a journal", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "src", "delete.ts"), "remove me\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "journaled-apply",
+  });
+  const change = await proposal(workspace, [
+    { kind: "create", path: "src/new.ts", content: "created\n" },
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 2;\n",
+    },
+    { kind: "delete", path: "src/delete.ts" },
+  ]);
+
+  const receipt = await workspace.applyChange({ proposal: change });
+  assert.equal(receipt.status, "applied");
+  assert.equal(receipt.proposalId, change.id);
+  assert.equal(receipt.digest, change.digest);
+  assert.deepEqual(
+    receipt.operations.map((operation) => operation.kind),
+    ["create", "update", "delete"],
+  );
+  assert.equal(receipt.operations[0].beforeVersion, undefined);
+  assert.match(receipt.operations[0].afterVersion.value, /^[a-f0-9]{64}$/);
+  assert.match(receipt.operations[1].beforeVersion.value, /^[a-f0-9]{64}$/);
+  assert.match(receipt.operations[1].afterVersion.value, /^[a-f0-9]{64}$/);
+  assert.match(receipt.operations[2].beforeVersion.value, /^[a-f0-9]{64}$/);
+  assert.equal(receipt.operations[2].afterVersion, undefined);
+  assert.equal(
+    await readFile(join(root, "src", "new.ts"), "utf8"),
+    "created\n",
+  );
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 2;\n",
+  );
+  await assert.rejects(readFile(join(root, "src", "delete.ts"), "utf8"), {
+    code: "ENOENT",
+  });
+
+  const journalDirectory = join(root, ".ai-code-assistant", "change-journal");
+  assert.equal((await stat(journalDirectory)).mode & 0o777, 0o700);
+  const journalFiles = await readdir(journalDirectory);
+  assert.deepEqual(journalFiles, [`${change.digest}.json`]);
+  const journalPath = join(journalDirectory, journalFiles[0]);
+  assert.equal((await stat(journalPath)).mode & 0o777, 0o600);
+  const journal = JSON.parse(await readFile(journalPath, "utf8"));
+  assert.equal(journal.status, "applied");
+  assert.equal(journal.completed, 3);
+  assert.deepEqual(
+    journal.operations.map((operation) => operation.path),
+    ["src/new.ts", "src/index.ts", "src/delete.ts"],
+  );
+  assert.equal(
+    (await workspace.list()).entries.some(
+      (entry) =>
+        entry.eligible && entry.resource.path.startsWith(".ai-code-assistant"),
+    ),
+    false,
+  );
+});
+
+test("preserves unrelated dirty and untracked files and reports target conflicts", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "dirty.txt"), "user dirty content\n");
+  await writeFile(join(root, "untracked.txt"), "user untracked content\n");
+  await writeFile(join(root, "src", "delete.ts"), "delete base\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "preserve-user-work",
+  });
+  const update = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 4;\n",
+    },
+  ]);
+  await workspace.applyChange({ proposal: update });
+  assert.equal(
+    await readFile(join(root, "dirty.txt"), "utf8"),
+    "user dirty content\n",
+  );
+  assert.equal(
+    await readFile(join(root, "untracked.txt"), "utf8"),
+    "user untracked content\n",
+  );
+
+  const create = await proposal(workspace, [
+    { kind: "create", path: "src/conflict.ts", content: "assistant\n" },
+  ]);
+  await writeFile(join(root, "src", "conflict.ts"), "user create\n");
+  await assert.rejects(workspace.applyChange({ proposal: create }), (error) => {
+    assert.equal(error.code, "CHANGE_CONFLICT");
+    assert.equal(error.details.path, "src/conflict.ts");
+    return true;
+  });
+  assert.equal(
+    await readFile(join(root, "src", "conflict.ts"), "utf8"),
+    "user create\n",
+  );
+
+  const deletion = await proposal(workspace, [
+    { kind: "delete", path: "src/delete.ts" },
+  ]);
+  await unlink(join(root, "src", "delete.ts"));
+  await assert.rejects(
+    workspace.applyChange({ proposal: deletion }),
+    (error) => {
+      assert.equal(error.code, "CHANGE_CONFLICT");
+      assert.equal(error.details.path, "src/delete.ts");
+      assert.equal(error.details.actualVersion, "missing");
+      assert.match(error.userAction, /Review a new proposal/);
+      return true;
+    },
+  );
+});
+
+test("rejects a target replaced by an escaping symlink after review", async () => {
+  const root = await fixture();
+  const outside = await mkdtemp(join(tmpdir(), "workspace-edit-outside-"));
+  const outsideFile = join(outside, "outside.ts");
+  await writeFile(outsideFile, "outside remains\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "edit-symlink-race",
+  });
+  const change = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "assistant content\n",
+    },
+  ]);
+  await unlink(join(root, "src", "index.ts"));
+  await symlink(outsideFile, join(root, "src", "index.ts"));
+
+  await assert.rejects(workspace.applyChange({ proposal: change }), {
+    code: "WORKSPACE_OUTSIDE_ROOT",
+  });
+  assert.equal(await readFile(outsideFile, "utf8"), "outside remains\n");
+});
+
+test("rejects duplicate application after the workspace adapter restarts", async () => {
+  const root = await fixture();
+  const first = await openLocalWorkspace({
+    root,
+    workspaceId: "restart-replay",
+  });
+  const change = await proposal(first, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 9;\n",
+    },
+  ]);
+  const receipt = await first.applyChange({ proposal: change });
+  assert.equal(receipt.status, "applied");
+
+  const reopened = await openLocalWorkspace({
+    root,
+    workspaceId: "restart-replay",
+  });
+  await assert.rejects(reopened.applyChange({ proposal: change }), (error) => {
+    assert.equal(error.code, "CHANGE_ALREADY_APPLIED");
+    assert.equal(error.details.proposalId, change.id);
+    assert.equal(error.details.digest, change.digest);
+    return true;
+  });
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 9;\n",
+  );
+});
+
+test("reconciles interrupted multi-file progress into a change-specific recovery", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "src", "second.ts"), "export const second = 1;\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "interrupted-apply",
+  });
+  const change = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 2;\n",
+    },
+    {
+      kind: "update",
+      path: "src/second.ts",
+      content: "export const second = 2;\n",
+    },
+  ]);
+  const originalInspect = workspace.inspectChange.bind(workspace);
+  let inspections = 0;
+  workspace.inspectChange = async (...args) => {
+    inspections += 1;
+    if (inspections === 5) throw new Error("simulated interruption");
+    return originalInspect(...args);
+  };
+  const partial = await workspace.applyChange({ proposal: change });
+  assert.equal(partial.status, "partial");
+  assert.equal(partial.operations.length, 1);
+  assert.equal(partial.recovery.id, `recovery:${change.digest}`);
+  assert.deepEqual(partial.recovery.affectedPaths, [
+    "src/index.ts",
+    "src/second.ts",
+  ]);
+
+  const reopened = await openLocalWorkspace({
+    root,
+    workspaceId: "interrupted-apply",
+  });
+  const reconciled = await reopened.reconcileChanges();
+  assert.equal(reconciled.recoveries.length, 1);
+  assert.equal(reconciled.recoveries[0].digest, change.digest);
+  assert.equal(reconciled.recoveries[0].completedOperations, 1);
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 2;\n",
+  );
+  assert.equal(
+    await readFile(join(root, "src", "second.ts"), "utf8"),
+    "export const second = 1;\n",
+  );
+});
+
+test("recovery stops on newer content and restores only the interrupted change", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "src", "second.ts"), "export const second = 1;\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "safe-recovery",
+  });
+  const change = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 2;\n",
+    },
+    {
+      kind: "update",
+      path: "src/second.ts",
+      content: "export const second = 2;\n",
+    },
+  ]);
+  const originalInspect = workspace.inspectChange.bind(workspace);
+  let inspections = 0;
+  workspace.inspectChange = async (...args) => {
+    inspections += 1;
+    if (inspections === 5) throw new Error("simulated interruption");
+    return originalInspect(...args);
+  };
+  const partial = await workspace.applyChange({ proposal: change });
+  const recovery = partial.recovery;
+
+  const reopened = await openLocalWorkspace({
+    root,
+    workspaceId: "safe-recovery",
+  });
+  await writeFile(join(root, "src", "index.ts"), "newer user content\n");
+  await assert.rejects(reopened.recoverChange({ recovery }), (error) => {
+    assert.equal(error.code, "RECOVERY_CONFLICT");
+    assert.equal(error.details.path, "src/index.ts");
+    assert.match(error.userAction, /Preserve the newer content/);
+    return true;
+  });
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "newer user content\n",
+  );
+
+  await writeFile(join(root, "src", "index.ts"), "export const value = 2;\n");
+  const receipt = await reopened.recoverChange({ recovery });
+  assert.equal(receipt.status, "recovered");
+  assert.deepEqual(
+    receipt.operations.map((operation) => operation.action),
+    ["restored", "unchanged"],
+  );
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 1;\n",
+  );
+  assert.equal(
+    await readFile(join(root, "src", "second.ts"), "utf8"),
+    "export const second = 1;\n",
+  );
+  assert.deepEqual(await reopened.reconcileChanges(), {
+    schemaVersion: 1,
+    recoveries: [],
+  });
 });

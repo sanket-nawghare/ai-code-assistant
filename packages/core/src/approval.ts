@@ -57,7 +57,9 @@ export async function createApprovalRequest(input: {
 }): Promise<ApprovalRequest> {
   if (
     input.operationId.length === 0 ||
-    (input.kind !== "change.apply" && input.kind !== "command.execute") ||
+    (input.kind !== "change.apply" &&
+      input.kind !== "change.recover" &&
+      input.kind !== "command.execute") ||
     typeof input.payload !== "object" ||
     input.payload === null ||
     typeof input.payload.summary !== "string" ||
