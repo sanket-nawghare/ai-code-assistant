@@ -246,7 +246,13 @@ export interface ChangeResult {
   schemaVersion: 1;
   proposal: ChangeProposal;
   status: ChangeResultStatus;
+  validation: ChangeValidationResult;
   receipt?: WorkspaceApplyChangeReceipt;
+}
+
+export interface ChangeValidationResult {
+  status: "not-run";
+  reason: string;
 }
 
 export interface CreateChangeProposalInput {

@@ -36,6 +36,7 @@ export type {
   ChangeResult,
   ChangeResultStatus,
   ChangeUpdateOperation,
+  ChangeValidationResult,
   ModelChangeOperation,
   ModelChangeProposal,
   DeleteReceipt,

@@ -593,7 +593,15 @@ class FoundationRun implements RunHandle {
             const proposal = await buildChangeProposal(validated);
             this.#changes = [
               ...this.#changes,
-              { schemaVersion: 1, proposal, status: "proposed" },
+              {
+                schemaVersion: 1,
+                proposal,
+                status: "proposed",
+                validation: {
+                  status: "not-run",
+                  reason: "Execution-based validation is deferred to Phase 04.",
+                },
+              },
             ];
             this.#emitControl("patch.proposed", { proposal });
             const approval = await createApprovalRequest({
@@ -787,7 +795,12 @@ class FoundationRun implements RunHandle {
       recoveries: this.#recoveries,
       commands: [],
       usage: { ...this.#usage },
-      warnings: [],
+      warnings:
+        this.#changes.length === 0
+          ? []
+          : [
+              "Execution-based validation was not run; it is deferred to Phase 04.",
+            ],
       ...(error === undefined ? {} : { error: error.toJSON() }),
     };
 
