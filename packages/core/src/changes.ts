@@ -5,7 +5,38 @@ import type {
   CreateChangeProposalInput,
   ValidateChangeOperationsInput,
   ValidatedChangeOperations,
+  ProviderToolDefinition,
 } from "./types.js";
+
+export const CHANGE_PROPOSAL_TOOL: ProviderToolDefinition = Object.freeze({
+  type: "function",
+  name: "change_propose",
+  description:
+    "Propose bounded create, update, or delete operations for explicit host review.",
+  parameters: {
+    type: "object",
+    properties: {
+      rationale: { type: "string", minLength: 1 },
+      operations: {
+        type: "array",
+        minItems: 1,
+        maxItems: 20,
+        items: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["create", "update", "delete"] },
+            path: { type: "string", minLength: 1 },
+            content: { type: "string" },
+          },
+          required: ["kind", "path"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["rationale", "operations"],
+    additionalProperties: false,
+  },
+});
 
 function canonicalize(value: unknown): string {
   if (Array.isArray(value))

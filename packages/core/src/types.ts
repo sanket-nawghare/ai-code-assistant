@@ -234,6 +234,20 @@ export interface ChangeProposal {
   createdAt: string;
 }
 
+export type ChangeResultStatus =
+  | "proposed"
+  | "applied"
+  | "denied"
+  | "conflicted"
+  | "partial"
+  | "recovered";
+
+export interface ChangeResult {
+  schemaVersion: 1;
+  proposal: ChangeProposal;
+  status: ChangeResultStatus;
+}
+
 export interface CreateChangeProposalInput {
   workspaceId: string;
   rationale: string;
@@ -579,6 +593,12 @@ export interface StartRunInput {
   limits?: Partial<ResourceLimits>;
   metadata?: Readonly<Record<string, string>>;
   context?: RepositoryContextOptions;
+  editing?: EditingRunOptions;
+}
+
+export interface EditingRunOptions {
+  mode: "preview" | "apply";
+  approvalExpiresMs?: number;
 }
 
 export interface RepositoryContextOptions {
@@ -603,7 +623,7 @@ export interface RunResult {
   status: RunStatus;
   summary: string;
   references: readonly ContextReference[];
-  changes: readonly never[];
+  changes: readonly ChangeResult[];
   commands: readonly never[];
   usage: UsageSummary;
   warnings: readonly string[];
@@ -635,6 +655,7 @@ export type RunEvent =
     >
   | EventBase<"message.delta", { text: string }>
   | EventBase<"message.completed", { text: string }>
+  | EventBase<"patch.proposed", { proposal: ChangeProposal }>
   | EventBase<"usage.updated", UsageSummary>
   | EventBase<"approval.requested", ApprovalRequest>
   | EventBase<

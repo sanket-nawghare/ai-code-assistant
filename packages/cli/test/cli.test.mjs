@@ -261,3 +261,79 @@ test("enables session persistence only with an explicit directory", async () => 
     ".assistant-state/**",
   ]);
 });
+
+test("renders an explicitly approved edit preview without writing", async () => {
+  let calls = 0;
+  const fixture = dependencies({
+    environment: { GEMINI_API_KEY: "secret" },
+    createProvider: () => ({
+      kind: "editing-fixture",
+      async capabilities() {
+        return { contractVersion: 1, streaming: true, toolCalls: true };
+      },
+      async *stream() {
+        calls += 1;
+        if (calls === 1) {
+          yield {
+            type: "tool.call",
+            id: "edit",
+            name: "change_propose",
+            arguments: {
+              rationale: "Update the greeting",
+              operations: [
+                { kind: "update", path: "README.md", content: "hello cli\n" },
+              ],
+            },
+          };
+        } else {
+          yield { type: "text.delta", text: "Preview ready." };
+        }
+        yield { type: "completed" };
+      },
+    }),
+  });
+  const opened = fixture.openWorkspace;
+  fixture.openWorkspace = async (...args) => {
+    const result = await opened(...args);
+    result.adapter.search = async () => ({
+      schemaVersion: 1,
+      matches: [
+        {
+          resource: {
+            schemaVersion: 1,
+            workspaceId: "fixture",
+            path: "README.md",
+          },
+          line: 1,
+          column: 1,
+          preview: "hello world",
+        },
+      ],
+      skipped: [],
+      truncated: false,
+    });
+    result.adapter.inspectChange = async ({ resource }) => ({
+      schemaVersion: 1,
+      resource,
+      exists: true,
+      version: {
+        schemaVersion: 1,
+        algorithm: "sha256",
+        value: "fixture-version",
+        byteLength: 11,
+        modifiedAt: "2026-01-01T00:00:00.000Z",
+      },
+      content: "hello world",
+    });
+    return result;
+  };
+
+  const exit = await runCli(
+    ["--preview", "--approve", "update greeting"],
+    fixture,
+  );
+  assert.equal(exit, CLI_EXIT.success, fixture.stderr.value());
+  assert.match(fixture.stdout.value(), /Proposed change: Update the greeting/);
+  assert.match(fixture.stdout.value(), /-hello world/);
+  assert.match(fixture.stdout.value(), /\+hello cli/);
+});

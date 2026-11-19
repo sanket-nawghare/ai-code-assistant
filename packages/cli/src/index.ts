@@ -61,6 +61,8 @@ interface ParsedArguments {
   workspace: string;
   sessionDir?: string;
   json: boolean;
+  preview: boolean;
+  approve: boolean;
   help: boolean;
 }
 
@@ -74,6 +76,8 @@ Options:
   --session-dir <path> Persist session metadata in an explicit local directory
   --env-file <path>    Environment file (default: .env)
   --json               Emit newline-delimited JSON
+  --preview            Request an edit preview without writing files
+  --approve            Approve the displayed preview once
   --help                Show this help
 `;
 
@@ -82,12 +86,16 @@ function parseArguments(args: readonly string[]): ParsedArguments {
     envFile: ".env",
     workspace: ".",
     json: false,
+    preview: false,
+    approve: false,
     help: false,
   };
   const positional: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     if (argument === "--json") parsed.json = true;
+    else if (argument === "--preview") parsed.preview = true;
+    else if (argument === "--approve") parsed.approve = true;
     else if (argument === "--help" || argument === "-h") parsed.help = true;
     else if (
       argument === "--prompt" ||
@@ -119,6 +127,8 @@ function parseArguments(args: readonly string[]): ParsedArguments {
     );
   }
   parsed.prompt ??= positional.join(" ");
+  if (parsed.approve && !parsed.preview)
+    throw new SdkError("INVALID_INPUT", "--approve requires --preview.");
   return parsed;
 }
 
@@ -208,6 +218,11 @@ function writeJson(writer: CliWriter, value: unknown): void {
 function renderEvent(event: RunEvent, json: boolean, stdout: CliWriter): void {
   if (json) writeJson(stdout, { kind: "event", event });
   else if (event.type === "message.delta") stdout.write(event.payload.text);
+  else if (event.type === "patch.proposed") {
+    stdout.write(`\nProposed change: ${event.payload.proposal.rationale}\n`);
+    for (const diff of event.payload.proposal.diffs)
+      stdout.write(`\n${diff.unified}`);
+  }
 }
 
 function renderResult(
@@ -336,12 +351,23 @@ export async function runCli(
       const run = session.start({
         input: parsed.prompt,
         context: {},
+        ...(parsed.preview ? { editing: { mode: "preview" as const } } : {}),
         ...(dependencies.signal === undefined
           ? {}
           : { signal: dependencies.signal }),
       });
       const events = (async () => {
-        for await (const event of run.events) renderEvent(event, json, stdout);
+        for await (const event of run.events) {
+          renderEvent(event, json, stdout);
+          if (event.type === "approval.requested") {
+            await run.respondToApproval(event.payload.id, {
+              decision: parsed.approve ? "approve_once" : "deny",
+              ...(!parsed.approve
+                ? { reason: "No explicit CLI approval was provided." }
+                : {}),
+            });
+          }
+        }
       })();
       const result = await run.result;
       await events;

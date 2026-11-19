@@ -7,6 +7,7 @@ export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
 export { EphemeralSessionStore } from "./store.js";
 export {
+  CHANGE_PROPOSAL_TOOL,
   buildChangeProposal,
   createChangeProposal,
   generateUnifiedDiff,
@@ -31,6 +32,8 @@ export type {
   ChangeDisplayDiff,
   ChangeOperation,
   ChangeProposal,
+  ChangeResult,
+  ChangeResultStatus,
   ChangeUpdateOperation,
   ModelChangeOperation,
   ModelChangeProposal,
@@ -50,6 +53,7 @@ export type {
   HostContextHint,
   HostContextOrigin,
   HostContextSnapshot,
+  EditingRunOptions,
   Ownership,
   ProviderAdapter,
   ProviderCapabilities,
