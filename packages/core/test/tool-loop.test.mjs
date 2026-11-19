@@ -120,7 +120,22 @@ async function runWith(provider, limits) {
 
 test("runs a bounded read-only model/tool loop and returns grounded references", async () => {
   const provider = new ToolProvider();
-  const result = await runWith(provider);
+  const assistant = createAssistant({
+    provider,
+    workspace: repositoryWorkspace(),
+  });
+  const session = await assistant.createSession({ workspaceId: "repository" });
+  const run = session.start({
+    input: "How does authenticate work?",
+    context: {},
+  });
+  const events = [];
+  const consuming = (async () => {
+    for await (const event of run.events) events.push(event);
+  })();
+  const result = await run.result;
+  await consuming;
+  await assistant.dispose();
   assert.equal(result.status, "completed");
   assert.equal(result.summary, "Authentication compares the token.");
   assert.equal(provider.requests.length, 2);
@@ -130,6 +145,14 @@ test("runs a bounded read-only model/tool loop and returns grounded references",
   );
   assert.equal(result.references[0].resource.path, "src/auth.ts");
   assert.equal(result.references[0].status, "current");
+  const disclosure = events.find(
+    (event) => event.type === "provider.disclosed",
+  );
+  assert.equal(disclosure.payload.provider, "tool-provider");
+  const context = events.find((event) => event.type === "context.selected");
+  assert.equal(context.payload.references[0].resource.path, "src/auth.ts");
+  assert.equal("lines" in context.payload.references[0], false);
+  assert.doesNotMatch(JSON.stringify(context.payload), /token === 'ok'/);
 });
 
 test("validates schemas and refuses tools outside the read-only set", async () => {
