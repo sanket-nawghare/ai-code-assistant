@@ -17,6 +17,8 @@ export interface GeminiProviderOptions {
   model?: string;
   endpoint?: string;
   timeoutMs?: number;
+  maxRetries?: number;
+  retryBaseMs?: number;
   fetch?: typeof globalThis.fetch;
 }
 
@@ -44,6 +46,28 @@ function positiveInteger(value: number | undefined, fallback: number): number {
     throw new SdkError(
       "INVALID_CONFIGURATION",
       "Gemini timeoutMs must be a positive integer.",
+    );
+  }
+  return candidate;
+}
+
+function retryCount(value: number | undefined): number {
+  const candidate = value ?? 2;
+  if (!Number.isSafeInteger(candidate) || candidate < 0 || candidate > 5) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "Gemini maxRetries must be an integer from 0 through 5.",
+    );
+  }
+  return candidate;
+}
+
+function retryDelay(value: number | undefined): number {
+  const candidate = value ?? 250;
+  if (!Number.isSafeInteger(candidate) || candidate < 0 || candidate > 5_000) {
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "Gemini retryBaseMs must be an integer from 0 through 5000.",
     );
   }
   return candidate;
@@ -124,7 +148,12 @@ function mapHttpError(status: number): SdkError {
       retryable: true,
     });
   }
-  if (status >= 500) {
+  if (status === 408) {
+    return new SdkError("PROVIDER_TIMEOUT", "Gemini request timed out.", {
+      retryable: true,
+    });
+  }
+  if (status === 409 || status >= 500) {
     return new SdkError(
       "PROVIDER_UNAVAILABLE",
       "Gemini is temporarily unavailable.",
@@ -136,6 +165,41 @@ function mapHttpError(status: number): SdkError {
     "Gemini rejected the provider request.",
     { details: { status } },
   );
+}
+
+function isTransientStatus(status: number): boolean {
+  return status === 408 || status === 409 || status === 429 || status >= 500;
+}
+
+function retryAfterMs(headers: Headers): number | undefined {
+  const value = headers.get("retry-after");
+  if (value === null) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(Math.ceil(seconds * 1_000), 5_000);
+  }
+  const date = Date.parse(value);
+  if (!Number.isNaN(date))
+    return Math.min(Math.max(0, date - Date.now()), 5_000);
+  return undefined;
+}
+
+async function waitForRetry(
+  delayMs: number,
+  signal: AbortSignal,
+): Promise<void> {
+  if (delayMs === 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, delayMs);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
 }
 
 async function* parseSse(
@@ -193,6 +257,8 @@ export class GeminiProvider implements ProviderAdapter {
   readonly #model: string;
   readonly #endpoint: string;
   readonly #timeoutMs: number;
+  readonly #maxRetries: number;
+  readonly #retryBaseMs: number;
   readonly #fetch: typeof globalThis.fetch;
 
   constructor(options: GeminiProviderOptions) {
@@ -203,11 +269,19 @@ export class GeminiProvider implements ProviderAdapter {
       "endpoint",
     );
     this.#timeoutMs = positiveInteger(options.timeoutMs, 30_000);
+    this.#maxRetries = retryCount(options.maxRetries);
+    this.#retryBaseMs = retryDelay(options.retryBaseMs);
     this.#fetch = options.fetch ?? globalThis.fetch;
   }
 
   async capabilities() {
-    return { contractVersion: 1 as const, streaming: true };
+    return {
+      contractVersion: 1 as const,
+      streaming: true,
+      toolCalls: true,
+      cancellation: true,
+      usageMetadata: true,
+    };
   }
 
   async *stream(
@@ -216,34 +290,52 @@ export class GeminiProvider implements ProviderAdapter {
   ): AsyncIterable<ProviderEvent> {
     const timeoutSignal = AbortSignal.timeout(this.#timeoutMs);
     const requestSignal = AbortSignal.any([signal, timeoutSignal]);
-    let response: Response;
-    try {
-      response = await this.#fetch(this.#endpoint, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-goog-api-key": this.#apiKey,
-        },
-        body: JSON.stringify({
-          model: this.#model,
-          input: request.input,
-          stream: true,
-          store: false,
-        }),
-        signal: requestSignal,
-      });
-    } catch (error) {
-      if (signal.aborted) throw signal.reason ?? error;
-      if (timeoutSignal.aborted) {
-        throw new SdkError("PROVIDER_TIMEOUT", "Gemini request timed out.", {
-          retryable: true,
+    let response: Response | undefined;
+    for (let attempt = 0; attempt <= this.#maxRetries; attempt += 1) {
+      try {
+        response = await this.#fetch(this.#endpoint, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-goog-api-key": this.#apiKey,
+          },
+          body: JSON.stringify({
+            model: this.#model,
+            input: request.input,
+            stream: true,
+            store: false,
+          }),
+          signal: requestSignal,
         });
+      } catch (error) {
+        if (signal.aborted) throw signal.reason ?? error;
+        if (timeoutSignal.aborted) {
+          throw new SdkError("PROVIDER_TIMEOUT", "Gemini request timed out.", {
+            retryable: true,
+          });
+        }
+        if (attempt === this.#maxRetries) {
+          throw new SdkError("PROVIDER_UNAVAILABLE", "Gemini request failed.", {
+            retryable: true,
+          });
+        }
+        await waitForRetry(this.#retryBaseMs * 2 ** attempt, requestSignal);
+        continue;
       }
+      if (response.ok || !isTransientStatus(response.status)) break;
+      if (attempt === this.#maxRetries) break;
+      await response.body?.cancel();
+      await waitForRetry(
+        retryAfterMs(response.headers) ?? this.#retryBaseMs * 2 ** attempt,
+        requestSignal,
+      );
+    }
+
+    if (response === undefined) {
       throw new SdkError("PROVIDER_UNAVAILABLE", "Gemini request failed.", {
         retryable: true,
       });
     }
-
     if (!response.ok) throw mapHttpError(response.status);
     if (response.body === null) {
       throw new SdkError(

@@ -584,6 +584,12 @@ class FoundationAssistant implements Assistant {
         "An adapter contract version is unsupported.",
       );
     }
+    if (!providerCapabilities.streaming) {
+      throw new SdkError(
+        "UNSUPPORTED_CAPABILITY",
+        "The provider adapter must support streaming.",
+      );
+    }
 
     const sessionId = globalThis.crypto.randomUUID();
     await this.#store.append({

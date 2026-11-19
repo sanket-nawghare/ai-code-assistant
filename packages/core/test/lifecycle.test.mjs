@@ -96,3 +96,18 @@ test("assistant disposal closes sessions and is idempotent", async () => {
     (error) => error instanceof SdkError && error.code === "ASSISTANT_DISPOSED",
   );
 });
+
+test("session creation rejects a provider without streaming", async () => {
+  const fixture = adapters();
+  fixture.provider.capabilities = async () => ({
+    contractVersion: 1,
+    streaming: false,
+  });
+  const assistant = createAssistant(fixture);
+  await assert.rejects(
+    assistant.createSession({ workspaceId: "workspace" }),
+    (error) =>
+      error instanceof SdkError && error.code === "UNSUPPORTED_CAPABILITY",
+  );
+  await assistant.dispose();
+});

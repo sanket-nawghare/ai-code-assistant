@@ -33,6 +33,9 @@ export interface SerializedSdkError {
 export interface ProviderCapabilities {
   contractVersion: 1;
   streaming: boolean;
+  toolCalls?: boolean;
+  cancellation?: boolean;
+  usageMetadata?: boolean;
 }
 
 export interface WorkspaceCapabilities {

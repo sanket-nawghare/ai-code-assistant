@@ -67,6 +67,69 @@ test("normalizes fragmented text, usage, and assembled tool calls", async () => 
   });
 });
 
+test("reports provider-neutral capabilities", async () => {
+  const provider = new GeminiProvider({ apiKey: "test-secret" });
+  assert.deepEqual(await provider.capabilities(), {
+    contractVersion: 1,
+    streaming: true,
+    toolCalls: true,
+    cancellation: true,
+    usageMetadata: true,
+  });
+});
+
+test("retries bounded transient failures before streaming", async () => {
+  let attempts = 0;
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    maxRetries: 2,
+    retryBaseMs: 0,
+    fetch: async () => {
+      attempts += 1;
+      if (attempts < 3) return new Response(null, { status: 503 });
+      return streamResponse([
+        'data: {"event_type":"interaction.completed","interaction":{}}\n\n',
+      ]);
+    },
+  });
+  assert.deepEqual(await collect(provider), [{ type: "completed" }]);
+  assert.equal(attempts, 3);
+});
+
+test("does not retry authentication or stream failures", async () => {
+  let authenticationAttempts = 0;
+  const authentication = new GeminiProvider({
+    apiKey: "test-secret",
+    maxRetries: 5,
+    retryBaseMs: 0,
+    fetch: async () => {
+      authenticationAttempts += 1;
+      return new Response(null, { status: 403 });
+    },
+  });
+  await assert.rejects(() => collect(authentication), {
+    code: "PROVIDER_AUTHENTICATION",
+  });
+  assert.equal(authenticationAttempts, 1);
+
+  let streamAttempts = 0;
+  const streamFailure = new GeminiProvider({
+    apiKey: "test-secret",
+    maxRetries: 5,
+    retryBaseMs: 0,
+    fetch: async () => {
+      streamAttempts += 1;
+      return streamResponse([
+        'data: {"event_type":"error","error":{"code":"bad"}}\n\n',
+      ]);
+    },
+  });
+  await assert.rejects(() => collect(streamFailure), {
+    code: "PROVIDER_INVALID_RESPONSE",
+  });
+  assert.equal(streamAttempts, 1);
+});
+
 test("maps HTTP failures without exposing response bodies", async () => {
   const provider = new GeminiProvider({
     apiKey: "private-key",
