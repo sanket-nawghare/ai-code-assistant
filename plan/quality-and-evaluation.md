@@ -66,6 +66,15 @@ retries, cancellation duration, and cost. Freeze numeric budgets before Phase
 Optimize search, caching, and prompt context only against measured regressions
 or failures.
 
+The initial budgets are now frozen by
+[the Phase 01 foundation baseline](../evaluation/baselines/phase-01-foundation-2026-11-19.md):
+25 ms deterministic total/first-useful latency, 80 MiB RSS, 20 KiB events,
+1 KiB delivered output, 1,024 input tokens, 640 output/thought tokens, and 1 ms
+cancellation. Live checks allow 10 seconds to first output, 15 seconds total,
+128 MiB RSS, 256 input and 32 output/thought tokens, two retries, USD 0.02 per
+run, and USD 0.06 per three-run suite. Decision 0009 contains the full table and
+change policy.
+
 ## Release evidence
 
 Store evaluation results with the release candidate, including failed tasks and known limitations. Check generated package contents, public type declarations, installation into a clean sample project, documented examples, and supported OS behavior. A successful source-tree test is not sufficient evidence that the published SDK works.

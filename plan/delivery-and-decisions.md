@@ -9,7 +9,7 @@ For each phase, assign an owner, estimate after its entry conditions are met, an
 | Phase | Status | Owner | Exit evidence |
 | --- | --- | --- | --- |
 | 00 | Complete | Primary developer | 00.A, 00.B, and 00.C completed and reviewed; all Phase 00 task evidence is linked from the [phase plan](./phases/00-discovery-and-contracts.md) |
-| 01 | Ready after Phase 00 review | Primary developer | [24.5 focused-day backlog with 20% allowance](./phase-01-issue-backlog.md) |
+| 01 | In review | Primary developer | 01.A, 01.B, and 01.C complete; full checks, frozen install, public CLI/embedded host smoke tests, and the [foundation baseline](../evaluation/baselines/phase-01-foundation-2026-11-19.md) pass |
 | 02 | Not started | Unassigned | Pending |
 | 03 | Not started | Unassigned | Pending |
 | 04 | Not started | Unassigned | Pending |
@@ -41,7 +41,7 @@ Keep changes small: contracts and deterministic tests, implementation, then host
 | D04 | Initial operating systems | Accepted: Ubuntu 24.04 LTS x86-64 is the first verified target; other platforms require the Phase 05 platform suite | P00; [ADR 0001](../docs/decisions/0001-initial-repository-and-platform-support.md) |
 | D05 | Initial repositories/languages | Accepted: TypeScript/JavaScript in one local Git worktree, evaluated from 1–10,000 eligible files and up to 100 MiB | P00; [ADR 0001](../docs/decisions/0001-initial-repository-and-platform-support.md) |
 | D06 | Execution isolation | Accepted: Bubblewrap namespaces, disposable workspace overlay, no network, cleared environment, bounded process tree; no unsandboxed fallback | P00 design, P04 implementation; [ADR 0008](../docs/decisions/0008-initial-command-isolation.md) |
-| D07 | Persistence | Proposed: ephemeral library default, optional versioned local store; choose format after recovery requirements | P01 |
+| D07 | Persistence | Accepted: ephemeral library default; future local durability uses checksummed, append-only per-session JSON Lines with fail-closed recovery and no authority restoration | P01; [ADR 0010](../docs/decisions/0010-local-durable-session-format.md) |
 | D08 | Distribution and license | Accepted intent: internal fixed-version `0.x` packages first; explicit ESM exports; Apache-2.0 for reviewed public release | P00 intent, P05 final; [ADR 0005](../docs/decisions/0005-packaging-versioning-and-distribution.md) |
 | D09 | Security defaults, telemetry, and retention | Accepted: canonical workspace boundary, layered exclusions, disclosed provider tier, read-only/ephemeral defaults, telemetry off | P00; [ADR 0007](../docs/decisions/0007-workspace-access-and-default-security-policy.md) |
 | D10 | Additional providers, indexing, hosting | Deferred until measured demand and a completed MVP | P07/P08; [ADR 0002](../docs/decisions/0002-mvp-product-boundary.md) |
