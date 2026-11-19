@@ -583,11 +583,57 @@ class FoundationRun implements RunHandle {
               );
               break;
             }
+            if (this.#input.editing.mode === "apply") {
+              if (!capabilities?.write || !this.#workspace.applyChange)
+                throw new SdkError(
+                  "UNSUPPORTED_CAPABILITY",
+                  "Workspace change application is not available.",
+                );
+              try {
+                const receipt = await this.#workspace.applyChange({ proposal });
+                this.#changes = this.#changes.map((change) =>
+                  change.proposal.id === proposal.id
+                    ? {
+                        ...change,
+                        status:
+                          receipt.status === "applied" ? "applied" : "partial",
+                        receipt,
+                      }
+                    : change,
+                );
+                this.#emitControl("patch.applied", { receipt });
+                if (receipt.status === "partial")
+                  throw new SdkError(
+                    "CHANGE_PARTIAL_FAILURE",
+                    "Only part of the approved change was applied.",
+                    {
+                      details: {
+                        proposalId: proposal.id,
+                        appliedOperations: receipt.operations.length,
+                      },
+                    },
+                  );
+              } catch (error) {
+                if (
+                  error instanceof SdkError &&
+                  error.code === "CHANGE_CONFLICT"
+                )
+                  this.#changes = this.#changes.map((change) =>
+                    change.proposal.id === proposal.id
+                      ? { ...change, status: "conflicted" }
+                      : change,
+                  );
+                throw error;
+              }
+            }
             const output = JSON.stringify({
               proposalId: proposal.id,
               digest: proposal.digest,
-              status: "approved-preview",
-              written: false,
+              status:
+                this.#input.editing.mode === "apply"
+                  ? "approved-applied"
+                  : "approved-preview",
+              written: this.#input.editing.mode === "apply",
             });
             execution = {
               output,

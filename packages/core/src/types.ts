@@ -246,6 +246,7 @@ export interface ChangeResult {
   schemaVersion: 1;
   proposal: ChangeProposal;
   status: ChangeResultStatus;
+  receipt?: WorkspaceApplyChangeReceipt;
 }
 
 export interface CreateChangeProposalInput {
@@ -680,6 +681,7 @@ export type RunEvent =
   | EventBase<"message.delta", { text: string }>
   | EventBase<"message.completed", { text: string }>
   | EventBase<"patch.proposed", { proposal: ChangeProposal }>
+  | EventBase<"patch.applied", { receipt: WorkspaceApplyChangeReceipt }>
   | EventBase<"usage.updated", UsageSummary>
   | EventBase<"approval.requested", ApprovalRequest>
   | EventBase<

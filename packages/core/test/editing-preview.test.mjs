@@ -201,3 +201,66 @@ test("binds approval to the exact proposal and denial prevents continuation", as
   assert.equal(workspace.content, original);
   await assistant.dispose();
 });
+
+test("applies exactly the approved proposal and returns its receipt", async () => {
+  const workspace = editorWorkspace();
+  workspace.capabilities = async () => ({
+    contractVersion: 1,
+    read: true,
+    write: true,
+    list: true,
+    search: true,
+    versions: true,
+  });
+  let appliedProposal;
+  workspace.applyChange = async ({ proposal }) => {
+    appliedProposal = proposal;
+    return {
+      schemaVersion: 1,
+      proposalId: proposal.id,
+      digest: proposal.digest,
+      status: "applied",
+      operations: [
+        {
+          schemaVersion: 1,
+          kind: "update",
+          resource,
+          status: "applied",
+          beforeVersion: version,
+          afterVersion: { ...version, value: "applied-version" },
+        },
+      ],
+    };
+  };
+  const assistant = createAssistant({
+    provider: new EditingProvider(),
+    workspace,
+  });
+  const session = await assistant.createSession({
+    workspaceId: resource.workspaceId,
+  });
+  const run = session.start({
+    input: "Increment the value",
+    context: {},
+    editing: { mode: "apply" },
+  });
+  const events = [];
+  const consuming = (async () => {
+    for await (const event of run.events) {
+      events.push(event);
+      if (event.type === "approval.requested")
+        await run.respondToApproval(event.payload.id, {
+          decision: "approve_once",
+        });
+    }
+  })();
+  const result = await run.result;
+  await consuming;
+
+  assert.equal(result.status, "completed");
+  assert.equal(result.changes[0].status, "applied");
+  assert.equal(result.changes[0].receipt.digest, appliedProposal.digest);
+  assert.equal(result.changes[0].proposal, appliedProposal);
+  assert.ok(events.some((event) => event.type === "patch.applied"));
+  await assistant.dispose();
+});
