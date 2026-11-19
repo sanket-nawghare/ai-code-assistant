@@ -12,6 +12,11 @@ export type SdkErrorCode =
   | "TOOL_INVALID_REQUEST"
   | "TOOL_NOT_ALLOWED"
   | "TOOL_REPEATED_CALL"
+  | "CHANGE_INVALID"
+  | "CHANGE_CONFLICT"
+  | "CHANGE_ALREADY_APPLIED"
+  | "CHANGE_PARTIAL_FAILURE"
+  | "RECOVERY_CONFLICT"
   | "PROVIDER_AUTHENTICATION"
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_TIMEOUT"
@@ -183,6 +188,57 @@ export interface WorkspaceGitState {
     | "not-a-git-worktree"
     | "workspace-root-not-git-toplevel"
     | "git-unavailable";
+}
+
+export interface ChangeCreateOperation {
+  schemaVersion: 1;
+  kind: "create";
+  resource: WorkspaceResourceReference;
+  content: string;
+}
+
+export interface ChangeUpdateOperation {
+  schemaVersion: 1;
+  kind: "update";
+  resource: WorkspaceResourceReference;
+  baseVersion: WorkspaceFileVersion;
+  content: string;
+}
+
+export interface ChangeDeleteOperation {
+  schemaVersion: 1;
+  kind: "delete";
+  resource: WorkspaceResourceReference;
+  baseVersion: WorkspaceFileVersion;
+}
+
+export type ChangeOperation =
+  | ChangeCreateOperation
+  | ChangeUpdateOperation
+  | ChangeDeleteOperation;
+
+export interface ChangeDisplayDiff {
+  resource: WorkspaceResourceReference;
+  unified: string;
+}
+
+export interface ChangeProposal {
+  schemaVersion: 1;
+  id: string;
+  workspaceId: string;
+  rationale: string;
+  operations: readonly ChangeOperation[];
+  affectedPaths: readonly string[];
+  diffs: readonly ChangeDisplayDiff[];
+  digest: string;
+  createdAt: string;
+}
+
+export interface CreateChangeProposalInput {
+  workspaceId: string;
+  rationale: string;
+  operations: readonly ChangeOperation[];
+  diffs: readonly ChangeDisplayDiff[];
 }
 
 export interface ProviderRequest {

@@ -6,6 +6,7 @@ export {
 export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
 export { EphemeralSessionStore } from "./store.js";
+export { createChangeProposal } from "./changes.js";
 export {
   revalidateContextReferences,
   selectWorkspaceContext,
@@ -19,6 +20,13 @@ export type {
   Assistant,
   AssistantOptions,
   CreateSessionInput,
+  CreateChangeProposalInput,
+  ChangeCreateOperation,
+  ChangeDeleteOperation,
+  ChangeDisplayDiff,
+  ChangeOperation,
+  ChangeProposal,
+  ChangeUpdateOperation,
   DeleteReceipt,
   AppendReceipt,
   JsonValue,
