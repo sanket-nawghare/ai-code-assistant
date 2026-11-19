@@ -69,6 +69,78 @@ export interface WorkspaceFileVersion {
   modifiedAt: string;
 }
 
+export type WorkspaceSkipReason =
+  | "explicit-exclusion"
+  | "hard-exclusion"
+  | "ignored"
+  | "binary"
+  | "oversized"
+  | "symlink"
+  | "nested-workspace"
+  | "unreadable"
+  | "unsupported";
+
+export interface WorkspaceFileEntry {
+  resource: WorkspaceResourceReference;
+  kind: "file" | "directory" | "symlink";
+  byteLength?: number;
+  eligible: boolean;
+  skipReason?: WorkspaceSkipReason;
+}
+
+export interface WorkspaceListRequest {
+  path?: string;
+  maxEntries?: number;
+}
+
+export interface WorkspaceListResult {
+  schemaVersion: 1;
+  entries: readonly WorkspaceFileEntry[];
+  truncated: boolean;
+}
+
+export interface WorkspaceReadRequest {
+  resource: WorkspaceResourceReference;
+  startLine?: number;
+  endLine?: number;
+}
+
+export interface WorkspaceReadResult {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  version: WorkspaceFileVersion;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  lines: readonly string[];
+}
+
+export interface WorkspaceSearchRequest {
+  query: string;
+  path?: string;
+  caseSensitive?: boolean;
+  maxResults?: number;
+}
+
+export interface WorkspaceSearchMatch {
+  resource: WorkspaceResourceReference;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export interface WorkspaceSkippedResource {
+  resource: WorkspaceResourceReference;
+  reason: WorkspaceSkipReason;
+}
+
+export interface WorkspaceSearchResult {
+  schemaVersion: 1;
+  matches: readonly WorkspaceSearchMatch[];
+  skipped: readonly WorkspaceSkippedResource[];
+  truncated: boolean;
+}
+
 export interface ProviderRequest {
   sessionId: string;
   runId: string;
@@ -108,6 +180,9 @@ export interface ProviderAdapter extends DisposableAdapter {
 
 export interface WorkspaceAdapter extends DisposableAdapter {
   capabilities(workspaceId: string): Promise<WorkspaceCapabilities>;
+  list?(request?: WorkspaceListRequest): Promise<WorkspaceListResult>;
+  search?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
+  read?(request: WorkspaceReadRequest): Promise<WorkspaceReadResult>;
 }
 
 export type JsonValue =

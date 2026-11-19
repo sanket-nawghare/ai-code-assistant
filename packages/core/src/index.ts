@@ -44,6 +44,16 @@ export type {
   WorkspaceAdapter,
   WorkspaceCapabilities,
   WorkspaceFileVersion,
+  WorkspaceFileEntry,
+  WorkspaceListRequest,
+  WorkspaceListResult,
+  WorkspaceReadRequest,
+  WorkspaceReadResult,
   WorkspaceResourceReference,
+  WorkspaceSearchMatch,
+  WorkspaceSearchRequest,
+  WorkspaceSearchResult,
+  WorkspaceSkippedResource,
+  WorkspaceSkipReason,
 } from "./types.js";
 export type { FakeProviderFixture } from "./fake-provider.js";
