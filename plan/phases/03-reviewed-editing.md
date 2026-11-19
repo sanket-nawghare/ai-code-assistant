@@ -21,10 +21,10 @@ Deliverables: patch proposals, review events, guarded application, recovery rece
 
 ## 03.C — Recover and report
 
-- [ ] **P03.C.1:** Implement interruption reconciliation and change-specific recovery references. Avoid whole-repository resets.
-- [ ] **P03.C.2:** Before reverting applied content, compare expected post-apply versions; stop if newer user changes would be overwritten. Require appropriate approval for recovery writes.
-- [ ] **P03.C.3:** Explain proposed versus applied versus unvalidated work in the final result. Execution-based validation belongs to Phase 04.
-- [ ] **P03.C.4:** Add CLI preview, approval/denial, conflict presentation, and explicit recovery workflow. Noninteractive mode fails or returns a pending/denied result without default approval.
+- [x] **P03.C.1:** Implement interruption reconciliation and change-specific recovery references. Avoid whole-repository resets. Evidence: simulated partial-write tests reopen the adapter, reconcile per-operation journal state, and return a reference scoped only to the interrupted proposal and its affected paths.
+- [x] **P03.C.2:** Before reverting applied content, compare expected post-apply versions; stop if newer user changes would be overwritten. Require appropriate approval for recovery writes. Evidence: recovery tests reject newer user content with path/action details, restore only matching post-apply content, leave base-state paths unchanged, require a separately bound approval, and never invoke the provider.
+- [x] **P03.C.3:** Explain proposed versus applied versus unvalidated work in the final result. Execution-based validation belongs to Phase 04. Evidence: terminal results expose proposal status, exact application/recovery receipts, explicit `not-run` validation with a Phase 04 reason, and a matching warning.
+- [x] **P03.C.4:** Add CLI preview, approval/denial, conflict presentation, and explicit recovery workflow. Noninteractive mode fails or returns a pending/denied result without default approval. Evidence: CLI tests cover rendered preview, explicit apply approval, deny-by-default behavior, actionable stale-path output, and credential-free explicit recovery by ID or digest.
 
 ## Verification and exit gate
 
@@ -33,3 +33,11 @@ Deliverables: patch proposals, review events, guarded application, recovery rece
 - An editor-like adapter exercises versioned unsaved snapshots without depending on VS Code.
 - Relevant bounded edit fixtures produce correct proposed/applied diffs; full behavioral validation is completed in Phase 04.
 - Ship an editing alpha with a clear record of which operations are supported.
+
+Verification evidence: `npm run check` passes formatting, lint, architecture,
+type, all 20 test files, build, and package-export checks. The suite covers
+mixed line endings, bounded create/update/delete, concurrent and stale edits,
+post-review symlink replacement, partial-write reconciliation, recovery
+conflicts, replay after adapter restart, and editor-like unsaved snapshots. The
+editing-alpha capabilities and Phase 04 validation limitation are documented in
+the CLI, core, and local-workspace package READMEs.

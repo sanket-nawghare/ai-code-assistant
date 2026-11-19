@@ -606,3 +606,122 @@ test("rejects duplicate application after the workspace adapter restarts", async
     "export const value = 9;\n",
   );
 });
+
+test("reconciles interrupted multi-file progress into a change-specific recovery", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "src", "second.ts"), "export const second = 1;\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "interrupted-apply",
+  });
+  const change = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 2;\n",
+    },
+    {
+      kind: "update",
+      path: "src/second.ts",
+      content: "export const second = 2;\n",
+    },
+  ]);
+  const originalInspect = workspace.inspectChange.bind(workspace);
+  let inspections = 0;
+  workspace.inspectChange = async (...args) => {
+    inspections += 1;
+    if (inspections === 5) throw new Error("simulated interruption");
+    return originalInspect(...args);
+  };
+  const partial = await workspace.applyChange({ proposal: change });
+  assert.equal(partial.status, "partial");
+  assert.equal(partial.operations.length, 1);
+  assert.equal(partial.recovery.id, `recovery:${change.digest}`);
+  assert.deepEqual(partial.recovery.affectedPaths, [
+    "src/index.ts",
+    "src/second.ts",
+  ]);
+
+  const reopened = await openLocalWorkspace({
+    root,
+    workspaceId: "interrupted-apply",
+  });
+  const reconciled = await reopened.reconcileChanges();
+  assert.equal(reconciled.recoveries.length, 1);
+  assert.equal(reconciled.recoveries[0].digest, change.digest);
+  assert.equal(reconciled.recoveries[0].completedOperations, 1);
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 2;\n",
+  );
+  assert.equal(
+    await readFile(join(root, "src", "second.ts"), "utf8"),
+    "export const second = 1;\n",
+  );
+});
+
+test("recovery stops on newer content and restores only the interrupted change", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "src", "second.ts"), "export const second = 1;\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    workspaceId: "safe-recovery",
+  });
+  const change = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 2;\n",
+    },
+    {
+      kind: "update",
+      path: "src/second.ts",
+      content: "export const second = 2;\n",
+    },
+  ]);
+  const originalInspect = workspace.inspectChange.bind(workspace);
+  let inspections = 0;
+  workspace.inspectChange = async (...args) => {
+    inspections += 1;
+    if (inspections === 5) throw new Error("simulated interruption");
+    return originalInspect(...args);
+  };
+  const partial = await workspace.applyChange({ proposal: change });
+  const recovery = partial.recovery;
+
+  const reopened = await openLocalWorkspace({
+    root,
+    workspaceId: "safe-recovery",
+  });
+  await writeFile(join(root, "src", "index.ts"), "newer user content\n");
+  await assert.rejects(reopened.recoverChange({ recovery }), (error) => {
+    assert.equal(error.code, "RECOVERY_CONFLICT");
+    assert.equal(error.details.path, "src/index.ts");
+    assert.match(error.userAction, /Preserve the newer content/);
+    return true;
+  });
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "newer user content\n",
+  );
+
+  await writeFile(join(root, "src", "index.ts"), "export const value = 2;\n");
+  const receipt = await reopened.recoverChange({ recovery });
+  assert.equal(receipt.status, "recovered");
+  assert.deepEqual(
+    receipt.operations.map((operation) => operation.action),
+    ["restored", "unchanged"],
+  );
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 1;\n",
+  );
+  assert.equal(
+    await readFile(join(root, "src", "second.ts"), "utf8"),
+    "export const second = 1;\n",
+  );
+  assert.deepEqual(await reopened.reconcileChanges(), {
+    schemaVersion: 1,
+    recoveries: [],
+  });
+});
