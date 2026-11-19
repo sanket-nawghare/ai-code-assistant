@@ -7,6 +7,27 @@ The command loads `.env` from the working directory by default. Set
 `AI_CODE_ASSISTANT_MODEL`. Use `--json` for newline-delimited event and result
 records.
 
+## Reviewed editing alpha
+
+Editing is explicit and deny-by-default:
+
+- `--preview --approve <prompt>` renders the exact create/update/delete proposal
+  and records approval without writing.
+- `--apply --approve <prompt>` applies the reviewed proposal after all base
+  versions and paths pass preflight. Omitting `--approve`, or passing `--deny`,
+  returns a denied result and performs no write.
+- `--recover <recovery-id-or-digest> --approve` reconciles and reverts only an
+  interrupted change. Recovery does not invoke a model provider or require its
+  credentials, but it does require explicit approval.
+
+The alpha supports bounded UTF-8 text-file create, full-content update, and
+delete operations under the selected workspace. It preserves unrelated files,
+rejects protected/binary/stale/symlink-conflicted targets, journals multi-file
+progress without claiming cross-file atomicity, and refuses recovery over newer
+user content. It does not run tests, formatters, builds, or other execution-based
+validation; terminal change results report validation as `not-run` until Phase
+04.
+
 Use `--workspace <path>` to select the repository. Session persistence remains
 off by default; `--session-dir <path>` enables the optional local, checksummed
 JSONL store. When the state directory is inside the selected repository, the
