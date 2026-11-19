@@ -43,5 +43,7 @@ export type {
   UsageSummary,
   WorkspaceAdapter,
   WorkspaceCapabilities,
+  WorkspaceFileVersion,
+  WorkspaceResourceReference,
 } from "./types.js";
 export type { FakeProviderFixture } from "./fake-provider.js";

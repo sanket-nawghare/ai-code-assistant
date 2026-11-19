@@ -5,6 +5,7 @@ const rootUrl = new URL("../", import.meta.url);
 const packageDirectories = [
   "packages/core/",
   "packages/provider-gemini/",
+  "packages/workspace-local/",
   "packages/cli/",
   "examples/embedded-host/",
 ];

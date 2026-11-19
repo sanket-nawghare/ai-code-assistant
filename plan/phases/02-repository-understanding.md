@@ -6,7 +6,7 @@ Deliverables: workspace adapter, read/search tools, context assembly, grounded a
 
 ## 02.A — Implement bounded workspace access
 
-- [ ] **P02.A.1:** Create the local workspace adapter with canonical root binding, relative resource references, file versions, and capability reporting.
+- [x] **P02.A.1:** Create the local workspace adapter with canonical root binding, relative resource references, file versions, and capability reporting. Evidence: local-workspace contract tests verify canonical directory opening, workspace-bound relative references, SHA-256 version changes, read-only capabilities, cross-workspace rejection, and structured invalid-root failures.
 - [ ] **P02.A.2:** Implement file listing, lexical search, and bounded line-range reads. Define stable behavior for ignored, binary, oversized, missing, or unreadable files.
 - [ ] **P02.A.3:** Enforce explicit exclusions, default sensitive-file protection, root containment, and symlink policy at access time.
 - [ ] **P02.A.4:** Capture dirty-worktree and untracked-file state when Git is present; retain useful read-only behavior for non-Git folders.

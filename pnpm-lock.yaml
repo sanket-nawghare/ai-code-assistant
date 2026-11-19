@@ -208,6 +208,12 @@ importers:
         specifier: workspace:^
         version: link:../core
 
+  packages/workspace-local:
+    dependencies:
+      '@ai-code-assistant/core':
+        specifier: workspace:^
+        version: link:../core
+
 packages:
 
   '@biomejs/biome@2.6.7':

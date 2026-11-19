@@ -18,6 +18,13 @@ export type SdkErrorCode =
   | "APPROVAL_ALREADY_RESOLVED"
   | "STORE_CORRUPT"
   | "STORE_VERSION_UNSUPPORTED"
+  | "WORKSPACE_NOT_FOUND"
+  | "WORKSPACE_ACCESS_DENIED"
+  | "WORKSPACE_OUTSIDE_ROOT"
+  | "WORKSPACE_EXCLUDED"
+  | "WORKSPACE_UNSUPPORTED_FILE"
+  | "WORKSPACE_FILE_TOO_LARGE"
+  | "WORKSPACE_CONFLICT"
   | "ADAPTER_FAILURE"
   | "INTERNAL_ERROR"
   | "CANCELLED";
@@ -42,6 +49,24 @@ export interface WorkspaceCapabilities {
   contractVersion: 1;
   read: boolean;
   write: boolean;
+  list?: boolean;
+  search?: boolean;
+  versions?: boolean;
+  gitStatus?: boolean;
+}
+
+export interface WorkspaceResourceReference {
+  schemaVersion: 1;
+  workspaceId: string;
+  path: string;
+}
+
+export interface WorkspaceFileVersion {
+  schemaVersion: 1;
+  algorithm: "sha256";
+  value: string;
+  byteLength: number;
+  modifiedAt: string;
 }
 
 export interface ProviderRequest {
