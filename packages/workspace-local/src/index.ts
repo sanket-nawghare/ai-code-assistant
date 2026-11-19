@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import type { Dirent } from "node:fs";
-import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
+import {
+  access,
+  readFile,
+  readdir,
+  realpath,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import {
   dirname,
   isAbsolute,
@@ -15,6 +23,8 @@ import {
 import {
   SdkError,
   type WorkspaceAdapter,
+  type WorkspaceApplyChangeReceipt,
+  type WorkspaceApplyChangeRequest,
   type WorkspaceCapabilities,
   type WorkspaceFileEntry,
   type WorkspaceFileVersion,
@@ -314,6 +324,7 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
   readonly #maxReadLines: number;
   readonly #exclusions: readonly string[];
   readonly #ignoreRules = new Map<string, readonly IgnoreRule[]>();
+  #writeActive = false;
 
   private constructor(
     root: string,
@@ -404,7 +415,7 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
     return {
       contractVersion: 1,
       read: true,
-      write: false,
+      write: true,
       list: true,
       search: true,
       versions: true,
@@ -472,6 +483,115 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
         });
       }
       throw filesystemError(error, path);
+    }
+  }
+
+  async applyChange(
+    request: WorkspaceApplyChangeRequest,
+  ): Promise<WorkspaceApplyChangeReceipt> {
+    const proposal = request?.proposal;
+    if (!proposal || proposal.workspaceId !== this.workspaceId)
+      throw new SdkError(
+        "WORKSPACE_CONFLICT",
+        "Change proposal is not bound to this workspace.",
+      );
+    if (this.#writeActive)
+      throw new SdkError(
+        "WORKSPACE_CONFLICT",
+        "Another workspace change is already being applied.",
+        { userAction: "Wait for the active change to finish and retry." },
+      );
+    this.#writeActive = true;
+    try {
+      const inspected = [];
+      for (const operation of proposal.operations) {
+        const current = await this.inspectChange({
+          resource: operation.resource,
+        });
+        if (operation.kind === "create") {
+          if (current.exists)
+            throw new SdkError("CHANGE_CONFLICT", "Create target now exists.", {
+              details: { path: operation.resource.path },
+            });
+        } else if (
+          !current.exists ||
+          current.version?.value !== operation.baseVersion.value
+        ) {
+          throw new SdkError(
+            "CHANGE_CONFLICT",
+            "Change base is stale or missing.",
+            {
+              details: {
+                path: operation.resource.path,
+                expectedVersion: operation.baseVersion.value,
+                actualVersion: current.version?.value ?? "missing",
+              },
+              userAction: "Review a new proposal against current content.",
+            },
+          );
+        }
+        inspected.push(current);
+      }
+
+      const receipts = [];
+      for (const [index, operation] of proposal.operations.entries()) {
+        const current = await this.inspectChange({
+          resource: operation.resource,
+        });
+        const candidate = resolve(
+          this.#root,
+          ...operation.resource.path.split("/"),
+        );
+        if (operation.kind === "create") {
+          if (current.exists)
+            throw new SdkError(
+              "CHANGE_CONFLICT",
+              "Create target changed after preflight.",
+              { details: { path: operation.resource.path } },
+            );
+          await writeFile(candidate, operation.content, {
+            encoding: "utf8",
+            flag: "wx",
+            mode: 0o600,
+          });
+        } else {
+          if (current.version?.value !== operation.baseVersion.value)
+            throw new SdkError(
+              "CHANGE_CONFLICT",
+              "Change target changed after preflight.",
+              { details: { path: operation.resource.path } },
+            );
+          if (operation.kind === "delete") await unlink(candidate);
+          else await writeFile(candidate, operation.content, "utf8");
+        }
+        const after =
+          operation.kind === "delete"
+            ? undefined
+            : await this.inspectChange({ resource: operation.resource });
+        receipts.push({
+          schemaVersion: 1 as const,
+          kind: operation.kind,
+          resource: operation.resource,
+          status: "applied" as const,
+          ...(inspected[index]?.version === undefined
+            ? {}
+            : { beforeVersion: inspected[index].version }),
+          ...(after?.version === undefined
+            ? {}
+            : { afterVersion: after.version }),
+        });
+      }
+      return Object.freeze({
+        schemaVersion: 1,
+        proposalId: proposal.id,
+        digest: proposal.digest,
+        status: "applied",
+        operations: Object.freeze(receipts),
+      });
+    } catch (error) {
+      throw filesystemError(error, ".");
+    } finally {
+      this.#writeActive = false;
     }
   }
 

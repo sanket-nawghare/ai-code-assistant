@@ -13,6 +13,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+import {
+  buildChangeProposal,
+  validateChangeOperations,
+} from "@ai-code-assistant/core";
 import { openLocalWorkspace } from "@ai-code-assistant/workspace-local";
 
 const execFile = promisify(execFileCallback);
@@ -35,6 +39,16 @@ async function fixture() {
   return root;
 }
 
+async function proposal(workspace, operations) {
+  return buildChangeProposal(
+    await validateChangeOperations({
+      workspace,
+      workspaceId: workspace.workspaceId,
+      proposal: { rationale: "Apply fixture change", operations },
+    }),
+  );
+}
+
 test("binds a canonical root and exposes only relative resources", async () => {
   const root = await fixture();
   const workspace = await openLocalWorkspace({
@@ -45,7 +59,7 @@ test("binds a canonical root and exposes only relative resources", async () => {
   assert.deepEqual(await workspace.capabilities("test-workspace"), {
     contractVersion: 1,
     read: true,
-    write: false,
+    write: true,
     list: true,
     search: true,
     versions: true,
@@ -354,4 +368,61 @@ test("inspects existing and absent change targets while enforcing policy", async
     workspace.inspectChange({ resource: workspace.resource("binary.bin") }),
     { code: "WORKSPACE_UNSUPPORTED_FILE" },
   );
+});
+
+test("preflights every operation under a workspace write guard", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "src", "second.ts"), "export const second = 1;\n");
+  const workspace = await openLocalWorkspace({ root, workspaceId: "apply" });
+  const change = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 2;\n",
+    },
+    {
+      kind: "update",
+      path: "src/second.ts",
+      content: "export const second = 2;\n",
+    },
+  ]);
+  await writeFile(join(root, "src", "second.ts"), "user changed second\n");
+
+  await assert.rejects(workspace.applyChange({ proposal: change }), (error) => {
+    assert.equal(error.code, "CHANGE_CONFLICT");
+    assert.equal(error.details.path, "src/second.ts");
+    assert.equal(error.details.expectedVersion.length, 64);
+    assert.equal(error.details.actualVersion.length, 64);
+    return true;
+  });
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 1;\n",
+  );
+
+  const guarded = await proposal(workspace, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 3;\n",
+    },
+  ]);
+  const originalInspect = workspace.inspectChange.bind(workspace);
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let blocked = true;
+  workspace.inspectChange = async (...args) => {
+    if (blocked) await gate;
+    return originalInspect(...args);
+  };
+  const applying = workspace.applyChange({ proposal: guarded });
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(workspace.applyChange({ proposal: guarded }), {
+    code: "WORKSPACE_CONFLICT",
+  });
+  blocked = false;
+  release();
+  await applying;
 });
