@@ -313,6 +313,16 @@ export class GeminiProvider implements ProviderAdapter {
     };
   }
 
+  async disclosure() {
+    return {
+      schemaVersion: 1 as const,
+      provider: "gemini",
+      model: this.#model,
+      remote: true,
+      requestStorage: "disabled" as const,
+    };
+  }
+
   diagnostics(): GeminiRequestDiagnostics {
     return { ...this.#lastDiagnostics };
   }
@@ -336,6 +346,7 @@ export class GeminiProvider implements ProviderAdapter {
           body: JSON.stringify({
             model: this.#model,
             input: request.input,
+            ...(request.tools === undefined ? {} : { tools: request.tools }),
             stream: true,
             store: false,
             generation_config: {

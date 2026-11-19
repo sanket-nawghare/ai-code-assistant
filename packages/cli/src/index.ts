@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 
 import {
   createAssistant,
@@ -7,12 +7,15 @@ import {
   type ProviderAdapter,
   type RunEvent,
   type RunResult,
+  type SessionStore,
   type WorkspaceAdapter,
 } from "@ai-code-assistant/core";
 import {
   createGeminiProvider,
   DEFAULT_GEMINI_MODEL,
 } from "@ai-code-assistant/provider-gemini";
+import { openLocalSessionStore } from "@ai-code-assistant/storage-local";
+import { openLocalWorkspace } from "@ai-code-assistant/workspace-local";
 
 export const CLI_PACKAGE_NAME = "ai-code-assistant" as const;
 
@@ -43,6 +46,11 @@ export interface CliDependencies {
   signal?: AbortSignal;
   readTextFile?: (path: string) => Promise<string>;
   createProvider?: (config: CliProviderConfig) => ProviderAdapter;
+  openWorkspace?: (
+    root: string,
+    exclude?: readonly string[],
+  ) => Promise<{ adapter: WorkspaceAdapter; workspaceId: string }>;
+  openSessionStore?: (directory: string) => Promise<SessionStore>;
 }
 
 interface ParsedArguments {
@@ -50,23 +58,32 @@ interface ParsedArguments {
   provider?: string;
   model?: string;
   envFile: string;
+  workspace: string;
+  sessionDir?: string;
   json: boolean;
   help: boolean;
 }
 
-const HELP = `Usage: ai-code-assistant [options] <prompt>
+const HELP = `Usage: ai-code-assistant [options] <question>
 
 Options:
   --prompt <text>       Prompt text (alternative to positional input)
   --provider <name>    Provider wrapper (default: gemini)
   --model <name>       Provider model
+  --workspace <path>   Repository directory (default: current directory)
+  --session-dir <path> Persist session metadata in an explicit local directory
   --env-file <path>    Environment file (default: .env)
   --json               Emit newline-delimited JSON
   --help                Show this help
 `;
 
 function parseArguments(args: readonly string[]): ParsedArguments {
-  const parsed: ParsedArguments = { envFile: ".env", json: false, help: false };
+  const parsed: ParsedArguments = {
+    envFile: ".env",
+    workspace: ".",
+    json: false,
+    help: false,
+  };
   const positional: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
@@ -76,6 +93,8 @@ function parseArguments(args: readonly string[]): ParsedArguments {
       argument === "--prompt" ||
       argument === "--provider" ||
       argument === "--model" ||
+      argument === "--workspace" ||
+      argument === "--session-dir" ||
       argument === "--env-file"
     ) {
       const value = args[index + 1];
@@ -86,6 +105,8 @@ function parseArguments(args: readonly string[]): ParsedArguments {
       if (argument === "--prompt") parsed.prompt = value;
       else if (argument === "--provider") parsed.provider = value;
       else if (argument === "--model") parsed.model = value;
+      else if (argument === "--workspace") parsed.workspace = value;
+      else if (argument === "--session-dir") parsed.sessionDir = value;
       else parsed.envFile = value;
     } else if (argument?.startsWith("-")) {
       throw new SdkError("INVALID_INPUT", `Unknown option: ${argument}`);
@@ -180,15 +201,6 @@ function providerConfig(
   };
 }
 
-function foundationWorkspace(): WorkspaceAdapter {
-  return {
-    kind: "foundation-readonly-workspace",
-    async capabilities() {
-      return { contractVersion: 1, read: false, write: false };
-    },
-  };
-}
-
 function writeJson(writer: CliWriter, value: unknown): void {
   writer.write(`${JSON.stringify(value)}\n`);
 }
@@ -205,8 +217,17 @@ function renderResult(
   stderr: CliWriter,
 ): void {
   if (json) writeJson(stdout, { kind: "result", result });
-  else if (result.status === "completed") stdout.write("\n");
-  else stderr.write(`${result.error?.message ?? result.summary}\n`);
+  else if (result.status === "completed") {
+    stdout.write("\n");
+    if (result.references.length > 0) {
+      stdout.write("\nSources:\n");
+      for (const reference of result.references) {
+        stdout.write(
+          `- ${reference.resource.path}:${reference.startLine}-${reference.endLine} [${reference.status}]\n`,
+        );
+      }
+    }
+  } else stderr.write(`${result.error?.message ?? result.summary}\n`);
 }
 
 function exitForResult(result: RunResult): number {
@@ -271,15 +292,50 @@ export async function runCli(
     const provider =
       dependencies.createProvider?.(config) ??
       createGeminiProvider({ apiKey: config.apiKey, model: config.model });
+    const workspaceRoot = resolve(cwd, parsed.workspace);
+    const sessionDirectory = parsed.sessionDir
+      ? resolve(cwd, parsed.sessionDir)
+      : undefined;
+    const relativeStateDirectory = sessionDirectory
+      ? relative(workspaceRoot, sessionDirectory)
+      : undefined;
+    const stateExclusions =
+      relativeStateDirectory &&
+      relativeStateDirectory !== "" &&
+      !relativeStateDirectory.startsWith("..") &&
+      !isAbsolute(relativeStateDirectory)
+        ? [relativeStateDirectory, `${relativeStateDirectory}/**`]
+        : [];
+    const openedWorkspace = dependencies.openWorkspace
+      ? await dependencies.openWorkspace(workspaceRoot, stateExclusions)
+      : await openLocalWorkspace({
+          root: workspaceRoot,
+          exclude: stateExclusions,
+        }).then((adapter) => ({
+          adapter,
+          workspaceId: adapter.workspaceId,
+        }));
+    const store = sessionDirectory
+      ? await (dependencies.openSessionStore?.(sessionDirectory) ??
+          openLocalSessionStore({ directory: sessionDirectory }))
+      : undefined;
     const assistant = createAssistant({
       provider,
-      workspace: foundationWorkspace(),
-      ownership: { provider: "owned" },
+      workspace: openedWorkspace.adapter,
+      ...(store === undefined ? {} : { store }),
+      ownership: {
+        provider: "owned",
+        workspace: "owned",
+        ...(store === undefined ? {} : { store: "owned" }),
+      },
     });
     try {
-      const session = await assistant.createSession({ workspaceId: cwd });
+      const session = await assistant.createSession({
+        workspaceId: openedWorkspace.workspaceId,
+      });
       const run = session.start({
         input: parsed.prompt,
+        context: {},
         ...(dependencies.signal === undefined
           ? {}
           : { signal: dependencies.signal }),

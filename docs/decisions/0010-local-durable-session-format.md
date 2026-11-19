@@ -1,6 +1,6 @@
 # Decision 0010 — Local durable session format
 
-- Status: Accepted format; implementation deferred
+- Status: Accepted and implemented by P02.C.3
 - Date: 2026-11-17
 - Decision ID: D07
 - Task: P01.B.5
@@ -13,7 +13,7 @@ Core needs an optional session-store contract without making persistence mandato
 
 The default store is ephemeral and keeps versioned records only in memory. Core never opens a state directory on import or construction.
 
-When durable saved sessions are implemented, use a versioned, append-only JSON Lines journal per session under an explicitly configured state directory. Each line contains a canonical JSON record with:
+Durable saved sessions use a versioned, append-only JSON Lines journal per session under an explicitly configured state directory. The implementation is the optional `@ai-code-assistant/storage-local` adapter. Each line contains a canonical JSON record with:
 
 - store and record schema versions;
 - session ID, contiguous sequence, record type, and UTC timestamp;

@@ -7,6 +7,12 @@
       "@ai-code-assistant/core": ["./packages/core/src/index.ts"],
       "@ai-code-assistant/provider-gemini": [
         "./packages/provider-gemini/src/index.ts"
+      ],
+      "@ai-code-assistant/workspace-local": [
+        "./packages/workspace-local/src/index.ts"
+      ],
+      "@ai-code-assistant/storage-local": [
+        "./packages/storage-local/src/index.ts"
       ]
     },
     "types": ["node"]

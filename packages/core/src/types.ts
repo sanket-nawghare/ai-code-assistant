@@ -7,6 +7,11 @@ export type SdkErrorCode =
   | "RUN_ALREADY_ACTIVE"
   | "EVENT_STREAM_ALREADY_CONSUMED"
   | "RESOURCE_LIMIT_EXCEEDED"
+  | "CONTEXT_NOT_FOUND"
+  | "CONTEXT_LIMIT_EXCEEDED"
+  | "TOOL_INVALID_REQUEST"
+  | "TOOL_NOT_ALLOWED"
+  | "TOOL_REPEATED_CALL"
   | "PROVIDER_AUTHENTICATION"
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_TIMEOUT"
@@ -18,6 +23,13 @@ export type SdkErrorCode =
   | "APPROVAL_ALREADY_RESOLVED"
   | "STORE_CORRUPT"
   | "STORE_VERSION_UNSUPPORTED"
+  | "WORKSPACE_NOT_FOUND"
+  | "WORKSPACE_ACCESS_DENIED"
+  | "WORKSPACE_OUTSIDE_ROOT"
+  | "WORKSPACE_EXCLUDED"
+  | "WORKSPACE_UNSUPPORTED_FILE"
+  | "WORKSPACE_FILE_TOO_LARGE"
+  | "WORKSPACE_CONFLICT"
   | "ADAPTER_FAILURE"
   | "INTERNAL_ERROR"
   | "CANCELLED";
@@ -38,16 +50,154 @@ export interface ProviderCapabilities {
   usageMetadata?: boolean;
 }
 
+export interface ProviderDisclosure {
+  schemaVersion: 1;
+  provider: string;
+  model?: string;
+  remote: boolean;
+  requestStorage: "disabled" | "provider-default";
+}
+
 export interface WorkspaceCapabilities {
   contractVersion: 1;
   read: boolean;
   write: boolean;
+  list?: boolean;
+  search?: boolean;
+  versions?: boolean;
+  gitStatus?: boolean;
+}
+
+export interface WorkspaceResourceReference {
+  schemaVersion: 1;
+  workspaceId: string;
+  path: string;
+}
+
+export interface WorkspaceFileVersion {
+  schemaVersion: 1;
+  algorithm: "sha256";
+  value: string;
+  byteLength: number;
+  modifiedAt: string;
+}
+
+export type WorkspaceSkipReason =
+  | "explicit-exclusion"
+  | "hard-exclusion"
+  | "ignored"
+  | "binary"
+  | "oversized"
+  | "symlink"
+  | "nested-workspace"
+  | "unreadable"
+  | "unsupported";
+
+export interface WorkspaceFileEntry {
+  resource: WorkspaceResourceReference;
+  kind: "file" | "directory" | "symlink";
+  byteLength?: number;
+  eligible: boolean;
+  skipReason?: WorkspaceSkipReason;
+}
+
+export interface WorkspaceListRequest {
+  path?: string;
+  maxEntries?: number;
+}
+
+export interface WorkspaceListResult {
+  schemaVersion: 1;
+  entries: readonly WorkspaceFileEntry[];
+  truncated: boolean;
+}
+
+export interface WorkspaceReadRequest {
+  resource: WorkspaceResourceReference;
+  startLine?: number;
+  endLine?: number;
+}
+
+export interface WorkspaceReadResult {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  version: WorkspaceFileVersion;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  lines: readonly string[];
+}
+
+export interface WorkspaceSearchRequest {
+  query: string;
+  path?: string;
+  caseSensitive?: boolean;
+  maxResults?: number;
+}
+
+export interface WorkspaceSearchMatch {
+  resource: WorkspaceResourceReference;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export interface WorkspaceSkippedResource {
+  resource: WorkspaceResourceReference;
+  reason: WorkspaceSkipReason;
+}
+
+export interface WorkspaceSearchResult {
+  schemaVersion: 1;
+  matches: readonly WorkspaceSearchMatch[];
+  skipped: readonly WorkspaceSkippedResource[];
+  truncated: boolean;
+}
+
+export type WorkspaceGitFileState =
+  | "modified"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "untracked"
+  | "conflicted";
+
+export interface WorkspaceGitEntry {
+  resource: WorkspaceResourceReference;
+  state: WorkspaceGitFileState;
+  indexState: string;
+  worktreeState: string;
+  originalResource?: WorkspaceResourceReference;
+}
+
+export interface WorkspaceGitState {
+  schemaVersion: 1;
+  available: boolean;
+  dirty: boolean;
+  branch?: string;
+  head?: string;
+  entries: readonly WorkspaceGitEntry[];
+  excludedEntries: number;
+  unavailableReason?:
+    | "not-a-git-worktree"
+    | "workspace-root-not-git-toplevel"
+    | "git-unavailable";
 }
 
 export interface ProviderRequest {
   sessionId: string;
   runId: string;
   input: string;
+  tools?: readonly ProviderToolDefinition[];
+  iteration?: number;
+}
+
+export interface ProviderToolDefinition {
+  type: "function";
+  name: string;
+  description: string;
+  parameters: Readonly<Record<string, JsonValue>>;
 }
 
 export type ProviderEvent =
@@ -75,6 +225,7 @@ export interface DisposableAdapter {
 
 export interface ProviderAdapter extends DisposableAdapter {
   capabilities(): Promise<ProviderCapabilities>;
+  disclosure?(): Promise<ProviderDisclosure>;
   stream(
     request: ProviderRequest,
     signal: AbortSignal,
@@ -83,6 +234,115 @@ export interface ProviderAdapter extends DisposableAdapter {
 
 export interface WorkspaceAdapter extends DisposableAdapter {
   capabilities(workspaceId: string): Promise<WorkspaceCapabilities>;
+  list?(request?: WorkspaceListRequest): Promise<WorkspaceListResult>;
+  search?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
+  read?(request: WorkspaceReadRequest): Promise<WorkspaceReadResult>;
+  gitState?(): Promise<WorkspaceGitState>;
+}
+
+export interface ContextSelectionLimits {
+  maxDiscoveredEntries: number;
+  maxSearchTerms: number;
+  maxSearchResultsPerTerm: number;
+  maxSnippets: number;
+  maxSnippetLines: number;
+  maxPromptCharacters: number;
+  maxBytes: number;
+  maxEstimatedTokens: number;
+}
+
+export type ContextOmissionReason =
+  | "snippet-count"
+  | "prompt-characters"
+  | "byte-budget"
+  | "token-budget";
+
+export interface ContextOmission {
+  resource: WorkspaceResourceReference;
+  reason: ContextOmissionReason;
+}
+
+export interface ContextBudgetSummary {
+  bytes: number;
+  estimatedTokens: number;
+  maxBytes: number;
+  maxEstimatedTokens: number;
+}
+
+export type HostContextOrigin =
+  | "selection"
+  | "open-document"
+  | "diagnostic"
+  | "host";
+
+export interface HostContextSnapshot {
+  text: string;
+  version: string;
+  baseVersion?: WorkspaceFileVersion;
+}
+
+export interface HostContextHint {
+  resource: WorkspaceResourceReference;
+  startLine?: number;
+  endLine?: number;
+  origin: HostContextOrigin;
+  snapshot?: HostContextSnapshot;
+}
+
+export type ContextSnippetOrigin =
+  | "lexical-search"
+  | "path-discovery"
+  | `host-${HostContextOrigin}`;
+
+export type ContextContentVersion =
+  | { kind: "workspace"; value: WorkspaceFileVersion }
+  | {
+      kind: "host-snapshot";
+      value: string;
+      baseVersion?: WorkspaceFileVersion;
+    };
+
+export type ContextReferenceStatus = "current" | "stale" | "unverifiable";
+
+export interface ContextReference {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  startLine: number;
+  endLine: number;
+  origin: ContextSnippetOrigin;
+  version: ContextContentVersion;
+  status: ContextReferenceStatus;
+}
+
+export interface SelectedContextSnippet {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  version: ContextContentVersion;
+  startLine: number;
+  endLine: number;
+  lines: readonly string[];
+  origin: ContextSnippetOrigin;
+  untrusted: boolean;
+  score: number;
+}
+
+export interface ContextSelectionRequest {
+  workspace: WorkspaceAdapter;
+  workspaceId: string;
+  query: string;
+  hints?: readonly HostContextHint[];
+  limits?: Partial<ContextSelectionLimits>;
+}
+
+export interface ContextSelectionResult {
+  schemaVersion: 1;
+  query: string;
+  snippets: readonly SelectedContextSnippet[];
+  prompt: string;
+  truncated: boolean;
+  budget: ContextBudgetSummary;
+  omissions: readonly ContextOmission[];
+  references: readonly ContextReference[];
 }
 
 export type JsonValue =
@@ -220,6 +480,12 @@ export interface StartRunInput {
   signal?: AbortSignal;
   limits?: Partial<ResourceLimits>;
   metadata?: Readonly<Record<string, string>>;
+  context?: RepositoryContextOptions;
+}
+
+export interface RepositoryContextOptions {
+  hints?: readonly HostContextHint[];
+  limits?: Partial<ContextSelectionLimits>;
 }
 
 export type RunStatus = "completed" | "failed" | "cancelled" | "denied";
@@ -238,7 +504,7 @@ export interface RunResult {
   runId: string;
   status: RunStatus;
   summary: string;
-  references: readonly never[];
+  references: readonly ContextReference[];
   changes: readonly never[];
   commands: readonly never[];
   usage: UsageSummary;
@@ -259,6 +525,16 @@ export interface EventBase<TType extends string, TPayload> {
 
 export type RunEvent =
   | EventBase<"run.started", Readonly<Record<string, never>>>
+  | EventBase<"provider.disclosed", ProviderDisclosure>
+  | EventBase<
+      "context.selected",
+      {
+        references: readonly ContextReference[];
+        budget: ContextBudgetSummary;
+        omissions: readonly ContextOmission[];
+        truncated: boolean;
+      }
+    >
   | EventBase<"message.delta", { text: string }>
   | EventBase<"message.completed", { text: string }>
   | EventBase<"usage.updated", UsageSummary>

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CLI_EXIT, runCli } from "@ai-code-assistant/cli";
-import { DeterministicFakeProvider, SdkError } from "@ai-code-assistant/core";
+import {
+  DeterministicFakeProvider,
+  EphemeralSessionStore,
+  SdkError,
+} from "@ai-code-assistant/core";
 
 function writer() {
   let value = "";
@@ -33,6 +37,79 @@ function dependencies(overrides = {}) {
         type: "success",
         chunks: ["hello"],
       }),
+    openWorkspace: async () => ({
+      workspaceId: "fixture",
+      adapter: {
+        kind: "fixture-workspace",
+        async capabilities() {
+          return {
+            contractVersion: 1,
+            read: true,
+            write: false,
+            list: true,
+            search: true,
+            versions: true,
+          };
+        },
+        async list() {
+          return {
+            schemaVersion: 1,
+            entries: [
+              {
+                resource: {
+                  schemaVersion: 1,
+                  workspaceId: "fixture",
+                  path: "README.md",
+                },
+                kind: "file",
+                byteLength: 11,
+                eligible: true,
+              },
+            ],
+            truncated: false,
+          };
+        },
+        async search({ query }) {
+          return {
+            schemaVersion: 1,
+            matches:
+              query.toLowerCase() === "hello"
+                ? [
+                    {
+                      resource: {
+                        schemaVersion: 1,
+                        workspaceId: "fixture",
+                        path: "README.md",
+                      },
+                      line: 1,
+                      column: 1,
+                      preview: "hello world",
+                    },
+                  ]
+                : [],
+            skipped: [],
+            truncated: false,
+          };
+        },
+        async read({ resource }) {
+          return {
+            schemaVersion: 1,
+            resource,
+            version: {
+              schemaVersion: 1,
+              algorithm: "sha256",
+              value: "fixture-version",
+              byteLength: 11,
+              modifiedAt: "2026-01-01T00:00:00.000Z",
+            },
+            startLine: 1,
+            endLine: 1,
+            totalLines: 1,
+            lines: ["hello world"],
+          };
+        },
+      },
+    }),
     ...overrides,
   };
 }
@@ -56,7 +133,8 @@ test("loads provider configuration from an env file and renders text", async () 
     apiKey: "file-secret",
     model: "test-model",
   });
-  assert.equal(fixture.stdout.value(), "hello\n");
+  assert.match(fixture.stdout.value(), /^hello\n\nSources:\n/);
+  assert.match(fixture.stdout.value(), /README\.md:1-1 \[current\]/);
   assert.equal(fixture.stderr.value(), "");
 });
 
@@ -137,4 +215,49 @@ test("maps host disconnect to bounded interruption", async () => {
   controller.abort(new Error("host disconnected"));
   assert.equal(await completion, CLI_EXIT.interrupted);
   assert.doesNotMatch(fixture.stderr.value(), /secret/);
+});
+
+test("resolves an explicit repository selection", async () => {
+  let selectedRoot;
+  const fixture = dependencies({
+    cwd: "/work",
+    environment: { GEMINI_API_KEY: "secret" },
+  });
+  const originalOpen = fixture.openWorkspace;
+  fixture.openWorkspace = async (root) => {
+    selectedRoot = root;
+    return originalOpen(root);
+  };
+  assert.equal(
+    await runCli(["--workspace", "project", "hello"], fixture),
+    CLI_EXIT.success,
+  );
+  assert.equal(selectedRoot, "/work/project");
+});
+
+test("enables session persistence only with an explicit directory", async () => {
+  let selectedDirectory;
+  let selectedExclusions;
+  const fixture = dependencies({
+    cwd: "/work",
+    environment: { GEMINI_API_KEY: "secret" },
+    async openSessionStore(directory) {
+      selectedDirectory = directory;
+      return new EphemeralSessionStore();
+    },
+  });
+  const originalOpen = fixture.openWorkspace;
+  fixture.openWorkspace = async (root, exclude) => {
+    selectedExclusions = exclude;
+    return originalOpen(root, exclude);
+  };
+  assert.equal(
+    await runCli(["--session-dir", ".assistant-state", "hello"], fixture),
+    CLI_EXIT.success,
+  );
+  assert.equal(selectedDirectory, "/work/.assistant-state");
+  assert.deepEqual(selectedExclusions, [
+    ".assistant-state",
+    ".assistant-state/**",
+  ]);
 });
