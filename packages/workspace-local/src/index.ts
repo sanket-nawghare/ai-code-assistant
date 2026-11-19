@@ -23,6 +23,8 @@ import {
   type WorkspaceGitState,
   type WorkspaceListRequest,
   type WorkspaceListResult,
+  type WorkspaceInspectChangeRequest,
+  type WorkspaceInspectChangeResult,
   type WorkspaceReadRequest,
   type WorkspaceReadResult,
   type WorkspaceResourceReference,
@@ -408,6 +410,69 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
       versions: true,
       gitStatus: true,
     };
+  }
+
+  async inspectChange(
+    request: WorkspaceInspectChangeRequest,
+  ): Promise<WorkspaceInspectChangeResult> {
+    if (!request?.resource)
+      throw new SdkError("INVALID_INPUT", "A change resource is required.");
+    this.#requireBinding(request.resource.workspaceId);
+    const path = normalizeWorkspacePath(request.resource.path);
+    const reason = await this.#policyReason(path, false);
+    if (reason !== undefined)
+      throw new SdkError(
+        "WORKSPACE_EXCLUDED",
+        "Change resource is excluded by policy.",
+        {
+          details: { path, reason },
+        },
+      );
+    const candidate = resolve(this.#root, ...path.split("/"));
+    if (!isContained(this.#root, candidate))
+      throw new SdkError(
+        "WORKSPACE_OUTSIDE_ROOT",
+        "Change resource is outside the workspace.",
+      );
+    try {
+      const canonical = await realpath(candidate);
+      if (!isContained(this.#root, canonical))
+        throw new SdkError(
+          "WORKSPACE_OUTSIDE_ROOT",
+          "Change resource is outside the workspace.",
+        );
+      const { content, version } = await this.#readEligibleFile(
+        canonical,
+        request.resource,
+      );
+      return Object.freeze({
+        schemaVersion: 1,
+        resource: this.resource(path),
+        exists: true,
+        version,
+        content,
+      });
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        const parent = await realpath(dirname(candidate));
+        if (!isContained(this.#root, parent))
+          throw new SdkError(
+            "WORKSPACE_OUTSIDE_ROOT",
+            "Change parent is outside the workspace.",
+          );
+        return Object.freeze({
+          schemaVersion: 1,
+          resource: this.resource(path),
+          exists: false,
+        });
+      }
+      throw filesystemError(error, path);
+    }
   }
 
   async gitState(): Promise<WorkspaceGitState> {

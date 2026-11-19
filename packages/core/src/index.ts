@@ -6,7 +6,10 @@ export {
 export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
 export { EphemeralSessionStore } from "./store.js";
-export { createChangeProposal } from "./changes.js";
+export {
+  createChangeProposal,
+  validateChangeOperations,
+} from "./changes.js";
 export {
   revalidateContextReferences,
   selectWorkspaceContext,
@@ -27,6 +30,8 @@ export type {
   ChangeOperation,
   ChangeProposal,
   ChangeUpdateOperation,
+  ModelChangeOperation,
+  ModelChangeProposal,
   DeleteReceipt,
   AppendReceipt,
   JsonValue,
@@ -70,6 +75,8 @@ export type {
   ReconcileRequest,
   ReconcileReceipt,
   UsageSummary,
+  ValidateChangeOperationsInput,
+  ValidatedChangeOperations,
   WorkspaceAdapter,
   WorkspaceCapabilities,
   WorkspaceFileVersion,
@@ -79,6 +86,8 @@ export type {
   WorkspaceFileEntry,
   WorkspaceListRequest,
   WorkspaceListResult,
+  WorkspaceInspectChangeRequest,
+  WorkspaceInspectChangeResult,
   WorkspaceReadRequest,
   WorkspaceReadResult,
   WorkspaceResourceReference,

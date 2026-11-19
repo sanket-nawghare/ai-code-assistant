@@ -241,6 +241,45 @@ export interface CreateChangeProposalInput {
   diffs: readonly ChangeDisplayDiff[];
 }
 
+export interface ModelChangeOperation {
+  kind: "create" | "update" | "delete";
+  path: string;
+  content?: string;
+}
+
+export interface ModelChangeProposal {
+  rationale: string;
+  operations: readonly ModelChangeOperation[];
+}
+
+export interface WorkspaceInspectChangeRequest {
+  resource: WorkspaceResourceReference;
+}
+
+export interface WorkspaceInspectChangeResult {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  exists: boolean;
+  version?: WorkspaceFileVersion;
+  content?: string;
+}
+
+export interface ValidatedChangeOperations {
+  schemaVersion: 1;
+  workspaceId: string;
+  rationale: string;
+  operations: readonly ChangeOperation[];
+  baseContents: Readonly<Record<string, string>>;
+}
+
+export interface ValidateChangeOperationsInput {
+  workspace: WorkspaceAdapter;
+  workspaceId: string;
+  proposal: ModelChangeProposal;
+  maxOperations?: number;
+  maxContentBytes?: number;
+}
+
 export interface ProviderRequest {
   sessionId: string;
   runId: string;
@@ -294,6 +333,9 @@ export interface WorkspaceAdapter extends DisposableAdapter {
   search?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
   read?(request: WorkspaceReadRequest): Promise<WorkspaceReadResult>;
   gitState?(): Promise<WorkspaceGitState>;
+  inspectChange?(
+    request: WorkspaceInspectChangeRequest,
+  ): Promise<WorkspaceInspectChangeResult>;
 }
 
 export interface ContextSelectionLimits {

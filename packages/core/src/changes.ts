@@ -3,6 +3,8 @@ import type {
   ChangeOperation,
   ChangeProposal,
   CreateChangeProposalInput,
+  ValidateChangeOperationsInput,
+  ValidatedChangeOperations,
 } from "./types.js";
 
 function canonicalize(value: unknown): string {
@@ -16,6 +18,143 @@ function canonicalize(value: unknown): string {
       .join(",")}}`;
   }
   return JSON.stringify(value);
+}
+
+const DEFAULT_MAX_OPERATIONS = 20;
+const DEFAULT_MAX_CONTENT_BYTES = 1_048_576;
+
+function boundedLimit(
+  value: number | undefined,
+  fallback: number,
+  name: string,
+): number {
+  const resolved = value ?? fallback;
+  if (!Number.isSafeInteger(resolved) || resolved < 1 || resolved > fallback)
+    throw new SdkError(
+      "INVALID_INPUT",
+      `${name} is outside the supported range.`,
+    );
+  return resolved;
+}
+
+export async function validateChangeOperations(
+  input: ValidateChangeOperationsInput,
+): Promise<ValidatedChangeOperations> {
+  const maxOperations = boundedLimit(
+    input.maxOperations,
+    DEFAULT_MAX_OPERATIONS,
+    "maxOperations",
+  );
+  const maxContentBytes = boundedLimit(
+    input.maxContentBytes,
+    DEFAULT_MAX_CONTENT_BYTES,
+    "maxContentBytes",
+  );
+  if (
+    !input.workspaceId?.trim() ||
+    !input.proposal?.rationale?.trim() ||
+    !Array.isArray(input.proposal.operations) ||
+    input.proposal.operations.length < 1 ||
+    input.proposal.operations.length > maxOperations ||
+    !input.workspace.inspectChange
+  ) {
+    throw new SdkError(
+      input.workspace.inspectChange
+        ? "CHANGE_INVALID"
+        : "UNSUPPORTED_CAPABILITY",
+      "Model change proposal cannot be validated.",
+    );
+  }
+
+  const operations: ChangeOperation[] = [];
+  const baseContents: Record<string, string> = {};
+  const paths = new Set<string>();
+  let contentBytes = 0;
+  for (const candidate of input.proposal.operations) {
+    if (
+      typeof candidate !== "object" ||
+      candidate === null ||
+      !["create", "update", "delete"].includes(candidate.kind) ||
+      typeof candidate.path !== "string" ||
+      candidate.path.trim().length === 0 ||
+      ((candidate.kind === "create" || candidate.kind === "update") &&
+        typeof candidate.content !== "string") ||
+      (candidate.kind === "delete" && candidate.content !== undefined) ||
+      Object.keys(candidate).some(
+        (key) => !["kind", "path", "content"].includes(key),
+      )
+    ) {
+      throw new SdkError(
+        "CHANGE_INVALID",
+        "Model change operation is malformed.",
+      );
+    }
+    if (paths.has(candidate.path))
+      throw new SdkError(
+        "CHANGE_INVALID",
+        "Model change paths must be unique.",
+      );
+    paths.add(candidate.path);
+    if (candidate.content !== undefined) {
+      contentBytes += new TextEncoder().encode(candidate.content).byteLength;
+      if (contentBytes > maxContentBytes)
+        throw new SdkError(
+          "CONTEXT_LIMIT_EXCEEDED",
+          "Proposed change content exceeds the configured byte limit.",
+        );
+    }
+    const resource = {
+      schemaVersion: 1 as const,
+      workspaceId: input.workspaceId,
+      path: candidate.path,
+    };
+    const inspected = await input.workspace.inspectChange({ resource });
+    if (candidate.kind === "create") {
+      if (inspected.exists)
+        throw new SdkError("CHANGE_CONFLICT", "Create target already exists.", {
+          details: { path: candidate.path },
+        });
+      operations.push({
+        schemaVersion: 1,
+        kind: "create",
+        resource: inspected.resource,
+        content: candidate.content ?? "",
+      });
+    } else {
+      if (
+        !inspected.exists ||
+        !inspected.version ||
+        inspected.content === undefined
+      )
+        throw new SdkError("CHANGE_CONFLICT", "Change target does not exist.", {
+          details: { path: candidate.path },
+        });
+      baseContents[candidate.path] = inspected.content;
+      operations.push(
+        candidate.kind === "update"
+          ? {
+              schemaVersion: 1,
+              kind: "update",
+              resource: inspected.resource,
+              baseVersion: inspected.version,
+              content: candidate.content ?? "",
+            }
+          : {
+              schemaVersion: 1,
+              kind: "delete",
+              resource: inspected.resource,
+              baseVersion: inspected.version,
+            },
+      );
+    }
+  }
+  return Object.freeze({
+    schemaVersion: 1,
+    workspaceId: input.workspaceId,
+    rationale: input.proposal.rationale,
+    operations: Object.freeze(operations),
+    baseContents: Object.freeze(baseContents),
+  });
 }
 
 async function sha256(value: string): Promise<string> {
