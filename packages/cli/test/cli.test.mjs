@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CLI_EXIT, runCli } from "@ai-code-assistant/cli";
-import { DeterministicFakeProvider, SdkError } from "@ai-code-assistant/core";
+import {
+  DeterministicFakeProvider,
+  EphemeralSessionStore,
+  SdkError,
+} from "@ai-code-assistant/core";
 
 function writer() {
   let value = "";
@@ -229,4 +233,31 @@ test("resolves an explicit repository selection", async () => {
     CLI_EXIT.success,
   );
   assert.equal(selectedRoot, "/work/project");
+});
+
+test("enables session persistence only with an explicit directory", async () => {
+  let selectedDirectory;
+  let selectedExclusions;
+  const fixture = dependencies({
+    cwd: "/work",
+    environment: { GEMINI_API_KEY: "secret" },
+    async openSessionStore(directory) {
+      selectedDirectory = directory;
+      return new EphemeralSessionStore();
+    },
+  });
+  const originalOpen = fixture.openWorkspace;
+  fixture.openWorkspace = async (root, exclude) => {
+    selectedExclusions = exclude;
+    return originalOpen(root, exclude);
+  };
+  assert.equal(
+    await runCli(["--session-dir", ".assistant-state", "hello"], fixture),
+    CLI_EXIT.success,
+  );
+  assert.equal(selectedDirectory, "/work/.assistant-state");
+  assert.deepEqual(selectedExclusions, [
+    ".assistant-state",
+    ".assistant-state/**",
+  ]);
 });

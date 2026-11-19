@@ -199,6 +199,9 @@ importers:
       '@ai-code-assistant/provider-gemini':
         specifier: workspace:^
         version: link:../provider-gemini
+      '@ai-code-assistant/storage-local':
+        specifier: workspace:^
+        version: link:../storage-local
       '@ai-code-assistant/workspace-local':
         specifier: workspace:^
         version: link:../workspace-local
@@ -206,6 +209,12 @@ importers:
   packages/core: {}
 
   packages/provider-gemini:
+    dependencies:
+      '@ai-code-assistant/core':
+        specifier: workspace:^
+        version: link:../core
+
+  packages/storage-local:
     dependencies:
       '@ai-code-assistant/core':
         specifier: workspace:^
