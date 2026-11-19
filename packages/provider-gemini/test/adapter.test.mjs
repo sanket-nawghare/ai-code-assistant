@@ -28,6 +28,46 @@ async function collect(provider, signal = new AbortController().signal) {
   return events;
 }
 
+test("forwards provider-neutral tool declarations", async () => {
+  let body;
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    fetch: async (_url, init) => {
+      body = JSON.parse(init.body);
+      return streamResponse([
+        'data: {"event_type":"interaction.completed","interaction":{}}\n\n',
+      ]);
+    },
+  });
+  const tools = [
+    {
+      type: "function",
+      name: "workspace_read",
+      description: "Read a file.",
+      parameters: {
+        type: "object",
+        properties: { path: { type: "string" } },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  ];
+  const events = [];
+  for await (const event of provider.stream(
+    {
+      sessionId: "session-1",
+      runId: "run-1",
+      input: "inspect",
+      tools,
+    },
+    new AbortController().signal,
+  )) {
+    events.push(event);
+  }
+  assert.deepEqual(events, [{ type: "completed" }]);
+  assert.deepEqual(body.tools, tools);
+});
+
 test("normalizes fragmented text, usage, and assembled tool calls", async () => {
   let request;
   const provider = new GeminiProvider({

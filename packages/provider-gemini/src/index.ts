@@ -336,6 +336,7 @@ export class GeminiProvider implements ProviderAdapter {
           body: JSON.stringify({
             model: this.#model,
             input: request.input,
+            ...(request.tools === undefined ? {} : { tools: request.tools }),
             stream: true,
             store: false,
             generation_config: {

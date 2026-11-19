@@ -7,6 +7,11 @@ export type SdkErrorCode =
   | "RUN_ALREADY_ACTIVE"
   | "EVENT_STREAM_ALREADY_CONSUMED"
   | "RESOURCE_LIMIT_EXCEEDED"
+  | "CONTEXT_NOT_FOUND"
+  | "CONTEXT_LIMIT_EXCEEDED"
+  | "TOOL_INVALID_REQUEST"
+  | "TOOL_NOT_ALLOWED"
+  | "TOOL_REPEATED_CALL"
   | "PROVIDER_AUTHENTICATION"
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_TIMEOUT"
@@ -176,6 +181,15 @@ export interface ProviderRequest {
   sessionId: string;
   runId: string;
   input: string;
+  tools?: readonly ProviderToolDefinition[];
+  iteration?: number;
+}
+
+export interface ProviderToolDefinition {
+  type: "function";
+  name: string;
+  description: string;
+  parameters: Readonly<Record<string, JsonValue>>;
 }
 
 export type ProviderEvent =
@@ -215,6 +229,111 @@ export interface WorkspaceAdapter extends DisposableAdapter {
   search?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
   read?(request: WorkspaceReadRequest): Promise<WorkspaceReadResult>;
   gitState?(): Promise<WorkspaceGitState>;
+}
+
+export interface ContextSelectionLimits {
+  maxDiscoveredEntries: number;
+  maxSearchTerms: number;
+  maxSearchResultsPerTerm: number;
+  maxSnippets: number;
+  maxSnippetLines: number;
+  maxPromptCharacters: number;
+  maxBytes: number;
+  maxEstimatedTokens: number;
+}
+
+export type ContextOmissionReason =
+  | "snippet-count"
+  | "prompt-characters"
+  | "byte-budget"
+  | "token-budget";
+
+export interface ContextOmission {
+  resource: WorkspaceResourceReference;
+  reason: ContextOmissionReason;
+}
+
+export interface ContextBudgetSummary {
+  bytes: number;
+  estimatedTokens: number;
+  maxBytes: number;
+  maxEstimatedTokens: number;
+}
+
+export type HostContextOrigin =
+  | "selection"
+  | "open-document"
+  | "diagnostic"
+  | "host";
+
+export interface HostContextSnapshot {
+  text: string;
+  version: string;
+  baseVersion?: WorkspaceFileVersion;
+}
+
+export interface HostContextHint {
+  resource: WorkspaceResourceReference;
+  startLine?: number;
+  endLine?: number;
+  origin: HostContextOrigin;
+  snapshot?: HostContextSnapshot;
+}
+
+export type ContextSnippetOrigin =
+  | "lexical-search"
+  | "path-discovery"
+  | `host-${HostContextOrigin}`;
+
+export type ContextContentVersion =
+  | { kind: "workspace"; value: WorkspaceFileVersion }
+  | {
+      kind: "host-snapshot";
+      value: string;
+      baseVersion?: WorkspaceFileVersion;
+    };
+
+export type ContextReferenceStatus = "current" | "stale" | "unverifiable";
+
+export interface ContextReference {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  startLine: number;
+  endLine: number;
+  origin: ContextSnippetOrigin;
+  version: ContextContentVersion;
+  status: ContextReferenceStatus;
+}
+
+export interface SelectedContextSnippet {
+  schemaVersion: 1;
+  resource: WorkspaceResourceReference;
+  version: ContextContentVersion;
+  startLine: number;
+  endLine: number;
+  lines: readonly string[];
+  origin: ContextSnippetOrigin;
+  untrusted: boolean;
+  score: number;
+}
+
+export interface ContextSelectionRequest {
+  workspace: WorkspaceAdapter;
+  workspaceId: string;
+  query: string;
+  hints?: readonly HostContextHint[];
+  limits?: Partial<ContextSelectionLimits>;
+}
+
+export interface ContextSelectionResult {
+  schemaVersion: 1;
+  query: string;
+  snippets: readonly SelectedContextSnippet[];
+  prompt: string;
+  truncated: boolean;
+  budget: ContextBudgetSummary;
+  omissions: readonly ContextOmission[];
+  references: readonly ContextReference[];
 }
 
 export type JsonValue =
@@ -352,6 +471,12 @@ export interface StartRunInput {
   signal?: AbortSignal;
   limits?: Partial<ResourceLimits>;
   metadata?: Readonly<Record<string, string>>;
+  context?: RepositoryContextOptions;
+}
+
+export interface RepositoryContextOptions {
+  hints?: readonly HostContextHint[];
+  limits?: Partial<ContextSelectionLimits>;
 }
 
 export type RunStatus = "completed" | "failed" | "cancelled" | "denied";
@@ -370,7 +495,7 @@ export interface RunResult {
   runId: string;
   status: RunStatus;
   summary: string;
-  references: readonly never[];
+  references: readonly ContextReference[];
   changes: readonly never[];
   commands: readonly never[];
   usage: UsageSummary;
