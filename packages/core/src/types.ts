@@ -298,6 +298,22 @@ export interface WorkspaceApplyChangeReceipt {
   digest: string;
   status: "applied" | "partial";
   operations: readonly WorkspaceChangeOperationReceipt[];
+  recovery?: ChangeRecoveryReference;
+}
+
+export interface ChangeRecoveryReference {
+  schemaVersion: 1;
+  id: string;
+  proposalId: string;
+  digest: string;
+  workspaceId: string;
+  completedOperations: number;
+  affectedPaths: readonly string[];
+}
+
+export interface WorkspaceReconcileChangesResult {
+  schemaVersion: 1;
+  recoveries: readonly ChangeRecoveryReference[];
 }
 
 export interface ValidatedChangeOperations {
@@ -375,6 +391,7 @@ export interface WorkspaceAdapter extends DisposableAdapter {
   applyChange?(
     request: WorkspaceApplyChangeRequest,
   ): Promise<WorkspaceApplyChangeReceipt>;
+  reconcileChanges?(): Promise<WorkspaceReconcileChangesResult>;
 }
 
 export interface ContextSelectionLimits {

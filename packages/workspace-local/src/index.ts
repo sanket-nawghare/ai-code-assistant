@@ -29,6 +29,7 @@ import {
   type WorkspaceAdapter,
   type WorkspaceApplyChangeReceipt,
   type WorkspaceApplyChangeRequest,
+  type ChangeRecoveryReference,
   type WorkspaceCapabilities,
   type WorkspaceFileEntry,
   type WorkspaceFileVersion,
@@ -41,6 +42,7 @@ import {
   type WorkspaceInspectChangeResult,
   type WorkspaceReadRequest,
   type WorkspaceReadResult,
+  type WorkspaceReconcileChangesResult,
   type WorkspaceResourceReference,
   type WorkspaceSearchMatch,
   type WorkspaceSearchRequest,
@@ -76,6 +78,7 @@ interface ChangeJournalOperation {
   kind: "create" | "update" | "delete";
   path: string;
   beforeContent?: string;
+  afterContent?: string;
   beforeVersion?: WorkspaceFileVersion;
   afterVersion?: WorkspaceFileVersion;
 }
@@ -631,6 +634,9 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
           ...(inspected[index]?.version === undefined
             ? {}
             : { beforeVersion: inspected[index].version }),
+          ...(operation.kind === "delete"
+            ? {}
+            : { afterContent: operation.content }),
         })),
       };
       await this.#writeJournal(journalPath, journal);
@@ -718,6 +724,7 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
           digest: proposal.digest,
           status: "partial",
           operations: Object.freeze(receipts),
+          recovery: this.#recoveryReference(journal),
         });
       }
       journal.status = "applied";
@@ -773,6 +780,76 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
         return undefined;
       throw filesystemError(error, ".ai-code-assistant/change-journal");
     }
+  }
+
+  #recoveryReference(journal: ChangeJournal): ChangeRecoveryReference {
+    return Object.freeze({
+      schemaVersion: 1,
+      id: `recovery:${journal.digest}`,
+      proposalId: journal.proposalId,
+      digest: journal.digest,
+      workspaceId: journal.workspaceId,
+      completedOperations: journal.completed,
+      affectedPaths: Object.freeze(
+        journal.operations.map((operation) => operation.path),
+      ),
+    });
+  }
+
+  async reconcileChanges(): Promise<WorkspaceReconcileChangesResult> {
+    const directory = resolve(
+      this.#root,
+      ".ai-code-assistant",
+      "change-journal",
+    );
+    let names: string[];
+    try {
+      names = (await readdir(directory))
+        .filter((name) => name.endsWith(".json"))
+        .sort();
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        return Object.freeze({
+          schemaVersion: 1,
+          recoveries: Object.freeze([]),
+        });
+      throw filesystemError(error, ".ai-code-assistant/change-journal");
+    }
+    const recoveries: ChangeRecoveryReference[] = [];
+    for (const name of names) {
+      const path = resolve(directory, name);
+      const journal = await this.#readJournal(path);
+      if (!journal || journal.status === "applied") continue;
+      let fullyApplied = true;
+      for (const operation of journal.operations) {
+        const inspected = await this.inspectChange({
+          resource: this.resource(operation.path),
+        });
+        const postMatches =
+          operation.kind === "delete"
+            ? !inspected.exists
+            : inspected.exists && inspected.content === operation.afterContent;
+        if (!postMatches) fullyApplied = false;
+      }
+      if (fullyApplied) {
+        journal.status = "applied";
+        journal.completed = journal.operations.length;
+        await this.#writeJournal(path, journal);
+      } else {
+        journal.status = "partial";
+        await this.#writeJournal(path, journal);
+        recoveries.push(this.#recoveryReference(journal));
+      }
+    }
+    return Object.freeze({
+      schemaVersion: 1,
+      recoveries: Object.freeze(recoveries),
+    });
   }
 
   async gitState(): Promise<WorkspaceGitState> {
