@@ -574,3 +574,35 @@ test("rejects a target replaced by an escaping symlink after review", async () =
   });
   assert.equal(await readFile(outsideFile, "utf8"), "outside remains\n");
 });
+
+test("rejects duplicate application after the workspace adapter restarts", async () => {
+  const root = await fixture();
+  const first = await openLocalWorkspace({
+    root,
+    workspaceId: "restart-replay",
+  });
+  const change = await proposal(first, [
+    {
+      kind: "update",
+      path: "src/index.ts",
+      content: "export const value = 9;\n",
+    },
+  ]);
+  const receipt = await first.applyChange({ proposal: change });
+  assert.equal(receipt.status, "applied");
+
+  const reopened = await openLocalWorkspace({
+    root,
+    workspaceId: "restart-replay",
+  });
+  await assert.rejects(reopened.applyChange({ proposal: change }), (error) => {
+    assert.equal(error.code, "CHANGE_ALREADY_APPLIED");
+    assert.equal(error.details.proposalId, change.id);
+    assert.equal(error.details.digest, change.digest);
+    return true;
+  });
+  assert.equal(
+    await readFile(join(root, "src", "index.ts"), "utf8"),
+    "export const value = 9;\n",
+  );
+});

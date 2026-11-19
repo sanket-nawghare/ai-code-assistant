@@ -525,6 +525,38 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
       );
     this.#writeActive = true;
     try {
+      const stateDirectory = resolve(
+        this.#root,
+        ".ai-code-assistant",
+        "change-journal",
+      );
+      const journalPath = resolve(stateDirectory, `${proposal.digest}.json`);
+      const previous = await this.#readJournal(journalPath);
+      if (previous?.status === "applied")
+        throw new SdkError(
+          "CHANGE_ALREADY_APPLIED",
+          "This reviewed change was already applied.",
+          {
+            details: {
+              proposalId: previous.proposalId,
+              digest: previous.digest,
+            },
+          },
+        );
+      if (previous !== undefined)
+        throw new SdkError(
+          "CHANGE_PARTIAL_FAILURE",
+          "An interrupted application of this change requires reconciliation.",
+          {
+            details: {
+              proposalId: previous.proposalId,
+              digest: previous.digest,
+              completedOperations: previous.completed,
+            },
+            userAction:
+              "Inspect and recover the recorded change before retrying.",
+          },
+        );
       const inspected: WorkspaceInspectChangeResult[] = [];
       for (const operation of proposal.operations) {
         const current = await this.inspectChange({
@@ -555,15 +587,9 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
         inspected.push(current);
       }
 
-      const stateDirectory = resolve(
-        this.#root,
-        ".ai-code-assistant",
-        "change-journal",
-      );
       await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
       await chmod(resolve(this.#root, ".ai-code-assistant"), 0o700);
       await chmod(stateDirectory, 0o700);
-      const journalPath = resolve(stateDirectory, `${proposal.digest}.json`);
       const staged = [];
       for (const [index, operation] of proposal.operations.entries()) {
         if (operation.kind === "delete") {
@@ -718,6 +744,35 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
       mode: 0o600,
     });
     await rename(temporary, path);
+  }
+
+  async #readJournal(path: string): Promise<ChangeJournal | undefined> {
+    try {
+      const parsed = JSON.parse(await readFile(path, "utf8")) as ChangeJournal;
+      if (
+        parsed?.schemaVersion !== 1 ||
+        typeof parsed.proposalId !== "string" ||
+        typeof parsed.digest !== "string" ||
+        parsed.workspaceId !== this.workspaceId ||
+        !["applying", "applied", "partial"].includes(parsed.status) ||
+        !Number.isSafeInteger(parsed.completed) ||
+        !Array.isArray(parsed.operations)
+      )
+        throw new SdkError(
+          "ADAPTER_FAILURE",
+          "Change application journal is invalid.",
+        );
+      return parsed;
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        return undefined;
+      throw filesystemError(error, ".ai-code-assistant/change-journal");
+    }
   }
 
   async gitState(): Promise<WorkspaceGitState> {
