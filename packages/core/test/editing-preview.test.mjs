@@ -151,3 +151,53 @@ test("previews an editor-like change behind approval without writing", async () 
   assert.equal(workspace.content, original);
   await assistant.dispose();
 });
+
+test("binds approval to the exact proposal and denial prevents continuation", async () => {
+  const workspace = editorWorkspace();
+  const assistant = createAssistant({
+    provider: new EditingProvider(),
+    workspace,
+  });
+  const session = await assistant.createSession({
+    workspaceId: resource.workspaceId,
+  });
+  const run = session.start({
+    input: "Increment the value",
+    context: {},
+    editing: { mode: "preview" },
+  });
+  const iterator = run.events[Symbol.asyncIterator]();
+  let proposal;
+  let approval;
+  while (!approval) {
+    const item = await iterator.next();
+    assert.equal(item.done, false);
+    if (item.value.type === "patch.proposed") {
+      proposal = item.value.payload.proposal;
+    }
+    if (item.value.type === "approval.requested") {
+      approval = item.value.payload;
+    }
+  }
+  assert.equal(approval.runId, run.id);
+  assert.equal(approval.operationId, proposal.id);
+  assert.equal(approval.payload.effect.proposalDigest, proposal.digest);
+  assert.equal(approval.payload.effect.workspaceId, resource.workspaceId);
+  assert.deepEqual(JSON.parse(approval.payload.effect.paths), [resource.path]);
+  assert.deepEqual(JSON.parse(approval.payload.effect.baseVersions), [
+    { path: resource.path, version: version.value },
+  ]);
+  await run.respondToApproval(approval.id, {
+    decision: "deny",
+    reason: "review rejected",
+  });
+  const result = await run.result;
+  for await (const _event of { [Symbol.asyncIterator]: () => iterator }) {
+    // Drain the bounded stream after the terminal result.
+  }
+  assert.equal(result.status, "denied");
+  assert.equal(result.changes[0].status, "denied");
+  assert.equal(result.error.code, "APPROVAL_DENIED");
+  assert.equal(workspace.content, original);
+  await assistant.dispose();
+});
