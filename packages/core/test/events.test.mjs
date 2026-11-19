@@ -43,6 +43,7 @@ test("events are ordered and end in exactly one matching terminal event", async 
     events.map((event) => event.type),
     [
       "run.started",
+      "provider.disclosed",
       "message.delta",
       "message.delta",
       "message.completed",
@@ -111,9 +112,9 @@ test("provider errors become structured terminal results and events", async () =
   });
   assert.deepEqual(
     events.map((event) => event.type),
-    ["run.started", "run.failed"],
+    ["run.started", "provider.disclosed", "run.failed"],
   );
-  assert.deepEqual(events[1].payload.error, result.error);
+  assert.deepEqual(events[2].payload.error, result.error);
   await assistant.dispose();
 });
 

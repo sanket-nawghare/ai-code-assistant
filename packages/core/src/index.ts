@@ -38,6 +38,7 @@ export type {
   Ownership,
   ProviderAdapter,
   ProviderCapabilities,
+  ProviderDisclosure,
   ProviderEvent,
   ProviderRequest,
   ProviderToolDefinition,

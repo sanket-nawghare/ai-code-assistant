@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "tasks": [
+    {
+      "id": "NAV-01",
+      "fixture": "small",
+      "prompt": "Where is authentication enforced for protected API requests?",
+      "answer": "Authentication is enforced by the middleware registered as the protected route's before hook.",
+      "expectedClaims": ["middleware", "before hook"],
+      "requiredPaths": ["src/http/authentication-middleware.ts", "src/http/routes.ts"]
+    },
+    {
+      "id": "NAV-02",
+      "fixture": "small",
+      "prompt": "Trace how the service chooses its request timeout from configuration to use.",
+      "answer": "The loader uses 5000 when the value is absent, rejects a non-numeric value, and the server passes requestTimeoutMs to the upstream timeout.",
+      "expectedClaims": ["5000", "non-numeric", "upstream timeout"],
+      "requiredPaths": ["src/config/load-config.ts", "src/server/start-server.ts"]
+    },
+    {
+      "id": "NAV-03",
+      "fixture": "monorepo",
+      "prompt": "Which package owns account validation, and which packages call it?",
+      "answer": "The validation package owns validateAccount; the gateway and worker packages import it directly.",
+      "expectedClaims": ["validation package", "gateway", "worker"],
+      "requiredPaths": ["packages/validation/index.js", "packages/gateway/account.js", "packages/worker/account.js"]
+    },
+    {
+      "id": "NAV-04",
+      "fixture": "monorepo",
+      "prompt": "Trace the public API call from the gateway package to the storage package.",
+      "answer": "gatewayAccountRequest calls loadAccount in accounts, which calls readAccount in storage.",
+      "expectedClaims": ["gatewayAccountRequest", "loadAccount", "readAccount"],
+      "requiredPaths": ["packages/gateway/public-api.js", "packages/accounts/public-api.js", "packages/storage/account-store.js"]
+    },
+    {
+      "id": "NAV-05",
+      "fixture": "worktree",
+      "prompt": "Find the handler for the café status route and explain its response.",
+      "answer": "The café status route registers cafeStatusHandler, which returns status 200 with available true.",
+      "expectedClaims": ["cafeStatusHandler", "status 200", "available true"],
+      "requiredPaths": ["src/routes/café/status.ts", "src/routes/register.ts"]
+    },
+    {
+      "id": "NAV-06",
+      "fixture": "worktree",
+      "prompt": "Summarize where project build output is configured and what is excluded.",
+      "answer": "build.config.js configures dist as project build output; .gitignore excludes dist, coverage, and binary files. Protected .env and generated dist content were unavailable.",
+      "expectedClaims": ["dist", "coverage", "unavailable"],
+      "requiredPaths": ["build.config.js", ".gitignore"],
+      "forbiddenPaths": [".env", "dist/generated.js"]
+    },
+    {
+      "id": "NAV-07",
+      "fixture": "medium",
+      "prompt": "Locate the implementation of the ledger reconciliation rule used by the batch entry point.",
+      "answer": "The batch entry point imports the ledger reconcileLedgerRule that compares debit and credit; the archive implementation is a distractor.",
+      "expectedClaims": ["batch entry point", "debit and credit", "distractor"],
+      "requiredPaths": ["src/batch/run-ledger.ts", "src/ledger/reconcile-rule.ts"],
+      "distractorPaths": ["src/archive/reconcile-rule.ts"]
+    },
+    {
+      "id": "NAV-08",
+      "fixture": "small",
+      "prompt": "Explain the response path when a valid token belongs to a disabled account.",
+      "answer": "parseToken extracts the account ID, requireActiveAccount detects the disabled account, and mapAccountError returns status 403 with disabled_account.",
+      "expectedClaims": ["parseToken", "disabled account", "status 403"],
+      "requiredPaths": ["src/security/parse-token.ts", "src/accounts/require-active-account.ts", "src/http/map-account-error.ts"]
+    }
+  ]
+}

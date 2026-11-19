@@ -126,6 +126,13 @@ test("reports provider-neutral capabilities", async () => {
     cancellation: true,
     usageMetadata: true,
   });
+  assert.deepEqual(await provider.disclosure(), {
+    schemaVersion: 1,
+    provider: "gemini",
+    model: "gemini-3.5-flash",
+    remote: true,
+    requestStorage: "disabled",
+  });
 });
 
 test("rejects output limits above the reviewed model maximum", () => {

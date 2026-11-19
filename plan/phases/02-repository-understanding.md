@@ -21,10 +21,10 @@ Deliverables: workspace adapter, read/search tools, context assembly, grounded a
 
 ## 02.C — Complete the read-only user workflow
 
-- [ ] **P02.C.1:** Add CLI repository selection, question input, streaming output, source references, cancellation, and clear missing-credential errors.
-- [ ] **P02.C.2:** Surface selected-context metadata and provider disclosure through SDK events so hosts can offer inspection.
-- [ ] **P02.C.3:** Add configurable local session persistence if needed, with schema versioning, deletion, redaction, and no credential serialization.
-- [ ] **P02.C.4:** Evaluate explanation/navigation tasks and inspect poor retrieval cases before adjusting ranking or prompts.
+- [x] **P02.C.1:** Add CLI repository selection, question input, streaming output, source references, cancellation, and clear missing-credential errors. Evidence: CLI tests verify explicit repository resolution, repository-aware questions through the public SDK, streamed text, current file/range sources, JSON output, host-signal cancellation, stable exits, and credential errors without secret disclosure.
+- [x] **P02.C.2:** Surface selected-context metadata and provider disclosure through SDK events so hosts can offer inspection. Evidence: event and provider tests verify ordered `provider.disclosed` and `context.selected` events, Gemini model/storage disclosure, versioned references and budgets, and the absence of raw selected source text from context metadata.
+- [x] **P02.C.3:** Add configurable local session persistence if needed, with schema versioning, deletion, redaction, and no credential serialization. Evidence: the optional local store contract suite verifies explicit opt-in, versioned checksummed JSONL records, restrictive permissions, single-writer locking, sensitive-key redaction, interrupted-tail reconciliation, corruption refusal, deletion, and CLI exclusion of an in-repository state directory. Ephemeral storage remains the default.
+- [x] **P02.C.4:** Evaluate explanation/navigation tasks and inspect poor retrieval cases before adjusting ranking or prompts. Evidence: the deterministic repository Q&A harness passes 8 of 8 reviewed tasks with required claims, current citations, zero forbidden references, and no side effects. The [evaluation report](../../evaluation/results/phase-02-repository-qa-2026-11-19.md) records the initial 6/8 run, inspected failures, narrow term-selection adjustments, final results, distractor selection, and live-model limitation.
 
 ## Verification and exit gate
 
@@ -33,3 +33,9 @@ Deliverables: workspace adapter, read/search tools, context assembly, grounded a
 - Excluded files, path traversal, and symlink escapes are blocked in tests; outbound payload assertions contain no seeded secrets.
 - Large and unsupported files produce bounded, understandable outcomes rather than memory exhaustion.
 - Publish an internal read-only alpha with documented limitations and evaluation results.
+
+Verification evidence: `npm run check` passes all formatting, lint, architecture,
+type, test, build, and export checks across 17 test files. The deterministic
+repository Q&A gate passes 8 of 8 tasks. The internal alpha limitations and
+retrieval observations are recorded in the linked evaluation report; live-model
+assessment remains opt-in and provider/model configurable.

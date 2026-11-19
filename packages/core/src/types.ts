@@ -50,6 +50,14 @@ export interface ProviderCapabilities {
   usageMetadata?: boolean;
 }
 
+export interface ProviderDisclosure {
+  schemaVersion: 1;
+  provider: string;
+  model?: string;
+  remote: boolean;
+  requestStorage: "disabled" | "provider-default";
+}
+
 export interface WorkspaceCapabilities {
   contractVersion: 1;
   read: boolean;
@@ -217,6 +225,7 @@ export interface DisposableAdapter {
 
 export interface ProviderAdapter extends DisposableAdapter {
   capabilities(): Promise<ProviderCapabilities>;
+  disclosure?(): Promise<ProviderDisclosure>;
   stream(
     request: ProviderRequest,
     signal: AbortSignal,
@@ -516,6 +525,16 @@ export interface EventBase<TType extends string, TPayload> {
 
 export type RunEvent =
   | EventBase<"run.started", Readonly<Record<string, never>>>
+  | EventBase<"provider.disclosed", ProviderDisclosure>
+  | EventBase<
+      "context.selected",
+      {
+        references: readonly ContextReference[];
+        budget: ContextBudgetSummary;
+        omissions: readonly ContextOmission[];
+        truncated: boolean;
+      }
+    >
   | EventBase<"message.delta", { text: string }>
   | EventBase<"message.completed", { text: string }>
   | EventBase<"usage.updated", UsageSummary>

@@ -29,6 +29,7 @@ test("workspace declares only the Phase 01 bootstrap packages", async () => {
       "packages/workspace-local/package.json",
       "@ai-code-assistant/workspace-local",
     ],
+    ["packages/storage-local/package.json", "@ai-code-assistant/storage-local"],
     ["packages/cli/package.json", "@ai-code-assistant/cli"],
     [
       "examples/embedded-host/package.json",
