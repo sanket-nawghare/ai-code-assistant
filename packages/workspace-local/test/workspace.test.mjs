@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -121,6 +121,85 @@ test("reports missing, oversized, binary, and invalid line-range reads", async (
     }),
     { code: "INVALID_INPUT" },
   );
+});
+
+test("enforces hard, explicit, hierarchical ignore, and nested-workspace exclusions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "workspace-local-policy-"));
+  await mkdir(join(root, "node_modules"));
+  await mkdir(join(root, "private"));
+  await mkdir(join(root, "src"));
+  await mkdir(join(root, "src", "generated"));
+  await mkdir(join(root, "nested"));
+  await mkdir(join(root, "nested", ".git"));
+  await writeFile(join(root, ".env"), "SEEDED_SECRET=never-read\n");
+  await writeFile(join(root, "node_modules", "package.js"), "secret package\n");
+  await writeFile(join(root, "private", "note.txt"), "private value\n");
+  await writeFile(join(root, "ignored.log"), "ignored root\n");
+  await writeFile(join(root, "keep.log"), "visible value\n");
+  await writeFile(join(root, "src", ".gitignore"), "generated/\n");
+  await writeFile(
+    join(root, "src", "generated", "output.ts"),
+    "hidden output\n",
+  );
+  await writeFile(join(root, "src", "visible.ts"), "visible source\n");
+  await writeFile(join(root, "nested", "source.ts"), "nested source\n");
+  await writeFile(join(root, ".gitignore"), "*.log\n!keep.log\n");
+  const workspace = await openLocalWorkspace({
+    root,
+    exclude: ["private/**"],
+  });
+
+  const listing = await workspace.list();
+  const byPath = new Map(
+    listing.entries.map((entry) => [entry.resource.path, entry]),
+  );
+  assert.equal(byPath.get(".env")?.skipReason, "hard-exclusion");
+  assert.equal(byPath.get("node_modules")?.skipReason, "hard-exclusion");
+  assert.equal(byPath.has("node_modules/package.js"), false);
+  assert.equal(byPath.get("private")?.skipReason, undefined);
+  assert.equal(
+    byPath.get("private/note.txt")?.skipReason,
+    "explicit-exclusion",
+  );
+  assert.equal(byPath.get("ignored.log")?.skipReason, "ignored");
+  assert.equal(byPath.get("keep.log")?.eligible, true);
+  assert.equal(byPath.get("src/generated")?.skipReason, "ignored");
+  assert.equal(byPath.has("src/generated/output.ts"), false);
+  assert.equal(byPath.get("nested")?.skipReason, "nested-workspace");
+  assert.equal(byPath.has("nested/source.ts"), false);
+
+  await assert.rejects(
+    workspace.read({ resource: workspace.resource(".env") }),
+    { code: "WORKSPACE_EXCLUDED" },
+  );
+  const search = await workspace.search({ query: "SEEDED_SECRET" });
+  assert.equal(search.matches.length, 0);
+});
+
+test("rechecks symlink containment on every access", async () => {
+  const root = await mkdtemp(join(tmpdir(), "workspace-local-links-"));
+  const outside = await mkdtemp(join(tmpdir(), "workspace-local-outside-"));
+  await writeFile(join(root, "inside.ts"), "inside\n");
+  await writeFile(join(outside, "outside.ts"), "outside secret\n");
+  await symlink(join(root, "inside.ts"), join(root, "link.ts"));
+  const workspace = await openLocalWorkspace({ root });
+
+  const first = await workspace.read({
+    resource: workspace.resource("link.ts"),
+  });
+  assert.deepEqual(first.lines, ["inside"]);
+  await unlink(join(root, "link.ts"));
+  await symlink(join(outside, "outside.ts"), join(root, "link.ts"));
+  await assert.rejects(
+    workspace.read({ resource: workspace.resource("link.ts") }),
+    { code: "WORKSPACE_OUTSIDE_ROOT" },
+  );
+  assert.throws(() => workspace.resource("/etc/passwd"), {
+    code: "WORKSPACE_OUTSIDE_ROOT",
+  });
+  assert.throws(() => workspace.resource("src/../inside.ts"), {
+    code: "WORKSPACE_OUTSIDE_ROOT",
+  });
 });
 
 test("produces content versions and rejects cross-workspace references", async () => {

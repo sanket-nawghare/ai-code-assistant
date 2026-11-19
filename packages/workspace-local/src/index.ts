@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep, win32 } from "node:path";
+import {
+  dirname,
+  isAbsolute,
+  matchesGlob,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
 
 import {
   SdkError,
@@ -28,12 +36,70 @@ export interface LocalWorkspaceOptions {
   maxEntries?: number;
   maxSearchResults?: number;
   maxReadLines?: number;
+  exclude?: readonly string[];
+}
+
+interface IgnoreRule {
+  base: string;
+  pattern: string;
+  negated: boolean;
+  directoryOnly: boolean;
 }
 
 const DEFAULT_MAX_FILE_BYTES = 1_048_576;
 const DEFAULT_MAX_ENTRIES = 10_000;
 const DEFAULT_MAX_SEARCH_RESULTS = 100;
 const DEFAULT_MAX_READ_LINES = 1_000;
+const HARD_EXCLUSIONS = Object.freeze([
+  ".git",
+  ".git/**",
+  ".ai-code-assistant",
+  ".ai-code-assistant/**",
+  "node_modules",
+  "node_modules/**",
+  "**/node_modules",
+  "**/node_modules/**",
+  "dist",
+  "dist/**",
+  "**/dist",
+  "**/dist/**",
+  "build",
+  "build/**",
+  "**/build",
+  "**/build/**",
+  "coverage",
+  "coverage/**",
+  "**/coverage",
+  "**/coverage/**",
+  ".next",
+  ".next/**",
+  "**/.next",
+  "**/.next/**",
+  ".turbo",
+  ".turbo/**",
+  "**/.turbo",
+  "**/.turbo/**",
+  ".env",
+  ".env.*",
+  "**/.env",
+  "**/.env.*",
+  "*.pem",
+  "**/*.pem",
+  "*.key",
+  "**/*.key",
+  "*.p12",
+  "**/*.p12",
+  "*.pfx",
+  "**/*.pfx",
+  ".npmrc",
+  "**/.npmrc",
+  ".yarnrc",
+  "**/.yarnrc",
+  ".yarnrc.yml",
+  "**/.yarnrc.yml",
+  ".netrc",
+  "**/.netrc",
+]);
 
 function boundedInteger(
   value: number | undefined,
@@ -53,6 +119,43 @@ function boundedInteger(
     );
   }
   return candidate;
+}
+
+function exclusionPatterns(
+  values: readonly string[] | undefined,
+): readonly string[] {
+  if (values === undefined) return Object.freeze([]);
+  const normalized = values.map((value) => {
+    const pattern = value.trim().replaceAll("\\", "/");
+    if (
+      pattern.length === 0 ||
+      pattern.includes("\0") ||
+      pattern.startsWith("!") ||
+      pattern.startsWith("/") ||
+      pattern.split("/").includes("..")
+    ) {
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        "Workspace exclusion patterns must be relative, non-negated glob patterns.",
+      );
+    }
+    return pattern;
+  });
+  return Object.freeze(normalized);
+}
+
+function pathMatchesPattern(path: string, pattern: string): boolean {
+  const directoryPattern = pattern.endsWith("/")
+    ? pattern.slice(0, -1)
+    : pattern;
+  if (matchesGlob(path, directoryPattern) || matchesGlob(path, pattern))
+    return true;
+  const segments = path.split("/");
+  return segments
+    .slice(0, -1)
+    .some((_, index) =>
+      matchesGlob(segments.slice(0, index + 1).join("/"), directoryPattern),
+    );
 }
 
 function filesystemError(error: unknown, path: string): SdkError {
@@ -135,6 +238,8 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
   readonly #maxEntries: number;
   readonly #maxSearchResults: number;
   readonly #maxReadLines: number;
+  readonly #exclusions: readonly string[];
+  readonly #ignoreRules = new Map<string, readonly IgnoreRule[]>();
 
   private constructor(
     root: string,
@@ -144,6 +249,7 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
       maxEntries: number;
       maxSearchResults: number;
       maxReadLines: number;
+      exclusions: readonly string[];
     },
   ) {
     this.#root = root;
@@ -152,6 +258,7 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
     this.#maxEntries = limits.maxEntries;
     this.#maxSearchResults = limits.maxSearchResults;
     this.#maxReadLines = limits.maxReadLines;
+    this.#exclusions = limits.exclusions;
   }
 
   static async open(
@@ -213,6 +320,7 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
           10_000,
           "maxReadLines",
         ),
+        exclusions: exclusionPatterns(options.exclude),
       },
     );
   }
@@ -266,8 +374,17 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
           : child.name;
         const resource = this.resource(path);
         if (child.isDirectory()) {
-          entries.push({ resource, kind: "directory", eligible: false });
-          await walk(resolve(directory, child.name), path);
+          const reason = await this.#policyReason(path, true);
+          entries.push({
+            resource,
+            kind: "directory",
+            eligible: false,
+            ...(reason === undefined ? {} : { skipReason: reason }),
+          });
+          if (reason === undefined) {
+            const canonicalDirectory = await this.#canonicalDirectory(path);
+            await walk(canonicalDirectory, path);
+          }
           if (truncated) return;
         } else if (child.isSymbolicLink()) {
           entries.push({
@@ -457,6 +574,15 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
     resource: WorkspaceResourceReference,
   ): Promise<WorkspaceFileEntry> {
     try {
+      const policyReason = await this.#policyReason(resource.path, false);
+      if (policyReason !== undefined) {
+        return {
+          resource,
+          kind: "file",
+          eligible: false,
+          skipReason: policyReason,
+        };
+      }
       const fileStat = await stat(canonicalPath);
       if (fileStat.size > this.#maxFileBytes) {
         return {
@@ -562,9 +688,151 @@ export class LocalWorkspaceAdapter implements WorkspaceAdapter {
     }
   }
 
+  async #policyReason(
+    path: string,
+    directory: boolean,
+  ): Promise<WorkspaceSkipReason | undefined> {
+    if (HARD_EXCLUSIONS.some((pattern) => pathMatchesPattern(path, pattern))) {
+      return "hard-exclusion";
+    }
+    if (this.#exclusions.some((pattern) => pathMatchesPattern(path, pattern))) {
+      return "explicit-exclusion";
+    }
+    if (await this.#insideNestedWorkspace(path, directory)) {
+      return "nested-workspace";
+    }
+    const rules = await this.#rulesForPath(path);
+    let ignored = false;
+    for (const rule of rules) {
+      const relativePath = rule.base
+        ? path.startsWith(`${rule.base}/`)
+          ? path.slice(rule.base.length + 1)
+          : path === rule.base
+            ? ""
+            : undefined
+        : path;
+      if (relativePath === undefined || relativePath === "") continue;
+      if (rule.directoryOnly && !directory && !relativePath.includes("/")) {
+        continue;
+      }
+      if (pathMatchesPattern(relativePath, rule.pattern)) {
+        ignored = !rule.negated;
+      }
+    }
+    return ignored ? "ignored" : undefined;
+  }
+
+  async #insideNestedWorkspace(
+    path: string,
+    directory: boolean,
+  ): Promise<boolean> {
+    const segments = path.split("/");
+    const count = directory ? segments.length : segments.length - 1;
+    for (let index = 1; index <= count; index += 1) {
+      const ancestor = segments.slice(0, index).join("/");
+      try {
+        await stat(resolve(this.#root, ...ancestor.split("/"), ".git"));
+        return true;
+      } catch (error) {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          (error.code === "ENOENT" || error.code === "ENOTDIR")
+        ) {
+          continue;
+        }
+        throw filesystemError(error, ancestor);
+      }
+    }
+    return false;
+  }
+
+  async #rulesForPath(path: string): Promise<readonly IgnoreRule[]> {
+    const directories: string[] = [""];
+    let current = dirname(path).replaceAll("\\", "/");
+    while (current !== "." && current !== "") {
+      directories.push(current);
+      const parent = dirname(current).replaceAll("\\", "/");
+      if (parent === current) break;
+      current = parent;
+    }
+    directories.sort(
+      (left, right) => left.split("/").length - right.split("/").length,
+    );
+    const rules: IgnoreRule[] = [];
+    for (const directory of directories) {
+      rules.push(...(await this.#rulesInDirectory(directory)));
+    }
+    return rules;
+  }
+
+  async #rulesInDirectory(directory: string): Promise<readonly IgnoreRule[]> {
+    const cached = this.#ignoreRules.get(directory);
+    if (cached) return cached;
+    const ignorePath = resolve(
+      this.#root,
+      ...(directory ? directory.split("/") : []),
+      ".gitignore",
+    );
+    let content: string;
+    try {
+      const buffer = await readFile(ignorePath);
+      if (buffer.byteLength > DEFAULT_MAX_FILE_BYTES) {
+        throw new SdkError(
+          "WORKSPACE_ACCESS_DENIED",
+          "Repository ignore rules exceed the supported size.",
+        );
+      }
+      content = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === "ENOTDIR")
+      ) {
+        this.#ignoreRules.set(directory, Object.freeze([]));
+        return Object.freeze([]);
+      }
+      throw filesystemError(
+        error,
+        directory ? `${directory}/.gitignore` : ".gitignore",
+      );
+    }
+    const rules = content
+      .split(/\r?\n/)
+      .map((line): IgnoreRule | undefined => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#")) return undefined;
+        const negated = trimmed.startsWith("!");
+        let pattern = (negated ? trimmed.slice(1) : trimmed).replaceAll(
+          "\\",
+          "/",
+        );
+        const directoryOnly = pattern.endsWith("/");
+        if (directoryOnly) pattern = pattern.slice(0, -1);
+        if (pattern.startsWith("/")) pattern = pattern.slice(1);
+        if (!pattern) return undefined;
+        return { base: directory, pattern, negated, directoryOnly };
+      })
+      .filter((rule): rule is IgnoreRule => rule !== undefined);
+    const frozen = Object.freeze(rules);
+    this.#ignoreRules.set(directory, frozen);
+    return frozen;
+  }
+
   async #canonicalFile(resource: WorkspaceResourceReference): Promise<string> {
     this.#requireBinding(resource.workspaceId);
     const normalized = normalizeWorkspacePath(resource.path);
+    const reason = await this.#policyReason(normalized, false);
+    if (reason !== undefined) {
+      throw new SdkError(
+        "WORKSPACE_EXCLUDED",
+        "Workspace resource is excluded by policy.",
+        { details: { path: normalized, reason } },
+      );
+    }
     const candidate = resolve(this.#root, ...normalized.split("/"));
     if (!isContained(this.#root, candidate)) {
       throw new SdkError(
