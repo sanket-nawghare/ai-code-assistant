@@ -149,7 +149,7 @@ test("previews an editor-like change behind approval without writing", async () 
   assert.equal(result.status, "completed");
   assert.equal(result.changes[0].status, "proposed");
   assert.equal(result.changes[0].validation.status, "not-run");
-  assert.match(result.changes[0].validation.reason, /Phase 04/);
+  assert.match(result.changes[0].validation.reason, /No approved validation/);
   assert.match(result.warnings[0], /validation was not run/);
   assert.equal(workspace.content, original);
   await assistant.dispose();

@@ -17,6 +17,12 @@ export type SdkErrorCode =
   | "CHANGE_ALREADY_APPLIED"
   | "CHANGE_PARTIAL_FAILURE"
   | "RECOVERY_CONFLICT"
+  | "COMMAND_INVALID"
+  | "COMMAND_POLICY_DENIED"
+  | "COMMAND_TIMEOUT"
+  | "COMMAND_FAILED"
+  | "EXECUTOR_UNAVAILABLE"
+  | "EXECUTION_UNCERTAIN"
   | "PROVIDER_AUTHENTICATION"
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_TIMEOUT"
@@ -250,10 +256,13 @@ export interface ChangeResult {
   receipt?: WorkspaceApplyChangeReceipt;
 }
 
-export interface ChangeValidationResult {
-  status: "not-run";
-  reason: string;
-}
+export type ChangeValidationResult =
+  | { status: "not-run"; reason: string }
+  | {
+      status: "passed" | "failed";
+      commandId: string;
+      evidence: string;
+    };
 
 export interface CreateChangeProposalInput {
   workspaceId: string;
@@ -340,6 +349,207 @@ export interface WorkspaceRecoverChangeReceipt {
   digest: string;
   status: "recovered";
   operations: readonly WorkspaceRecoveryOperationReceipt[];
+}
+
+export interface CommandIsolationRequest {
+  filesystem: "workspace-overlay";
+  network: "none";
+  environment: "minimal";
+  process: "isolated-tree";
+  hardCpuLimit?: boolean;
+  hardMemoryLimit?: boolean;
+  diskQuota?: boolean;
+  syscallFilter?: boolean;
+}
+
+export interface CommandSpec {
+  schemaVersion: 1;
+  id: string;
+  workspaceId: string;
+  rationale: string;
+  executable: string;
+  arguments: readonly string[];
+  cwd: string;
+  environment: Readonly<Record<string, string>>;
+  timeoutMs: number;
+  outputLimitBytes: number;
+  isolation: CommandIsolationRequest;
+  digest: string;
+  createdAt: string;
+}
+
+export interface CreateCommandSpecInput {
+  workspaceId: string;
+  rationale: string;
+  executable: string;
+  arguments?: readonly string[];
+  cwd?: string;
+  environment?: Readonly<Record<string, string>>;
+  timeoutMs?: number;
+  outputLimitBytes?: number;
+  isolation?: Partial<CommandIsolationRequest>;
+}
+
+export interface ModelCommandProposal {
+  rationale: string;
+  executable: string;
+  arguments?: readonly string[];
+  cwd?: string;
+  environment?: Readonly<Record<string, string>>;
+  timeoutMs?: number;
+  outputLimitBytes?: number;
+  isolation?: Partial<CommandIsolationRequest>;
+}
+
+export interface CommandPreview {
+  schemaVersion: 1;
+  spec: CommandSpec;
+  display: string;
+  environmentKeys: readonly string[];
+  warning: string;
+}
+
+export interface ExecutorCapabilities {
+  contractVersion: 1;
+  available: boolean;
+  platform: "linux" | "unsupported";
+  isolationMode: "bubblewrap" | "unavailable";
+  workspaceOverlay: boolean;
+  networkIsolation: boolean;
+  minimalEnvironment: boolean;
+  processTreeTermination: boolean;
+  wallClockTimeout: boolean;
+  outputLimit: boolean;
+  hardCpuLimit: boolean;
+  hardMemoryLimit: boolean;
+  diskQuota: boolean;
+  syscallFilter: boolean;
+  unavailableReason?: string;
+}
+
+export interface CommandNegotiatedIsolation {
+  mode: "bubblewrap";
+  workspaceOverlay: true;
+  networkIsolation: true;
+  minimalEnvironment: true;
+  processTreeTermination: true;
+  wallClockTimeout: true;
+  outputLimit: true;
+  hardCpuLimit: boolean;
+  hardMemoryLimit: boolean;
+  diskQuota: boolean;
+  syscallFilter: boolean;
+}
+
+export interface CommandOutputChunk {
+  schemaVersion: 1;
+  executionId: string;
+  stream: "stdout" | "stderr";
+  index: number;
+  text: string;
+  byteLength: number;
+}
+
+export interface ExecuteCommandRequest {
+  spec: CommandSpec;
+  isolation: CommandNegotiatedIsolation;
+  onOutput?: (chunk: CommandOutputChunk) => void;
+}
+
+export interface ExecutionOutputSummary {
+  stdout: string;
+  stderr: string;
+  capturedBytes: number;
+  omittedBytes: number;
+  truncated: boolean;
+}
+
+export interface ExecutedCommand {
+  specId: string;
+  digest: string;
+  workspaceId: string;
+  executable: string;
+  arguments: readonly string[];
+  cwd: string;
+  environmentKeys: readonly string[];
+  timeoutMs: number;
+  outputLimitBytes: number;
+}
+
+export interface CommandWorkspaceChange {
+  path: string;
+  kind: "created" | "modified" | "deleted";
+  scope: "sandbox" | "host";
+}
+
+export interface ExecutionReceipt {
+  schemaVersion: 1;
+  id: string;
+  command: ExecutedCommand;
+  status: "passed" | "failed" | "timed-out" | "cancelled" | "uncertain";
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  exitCode: number | null;
+  signal?: string;
+  output: ExecutionOutputSummary;
+  isolation: CommandNegotiatedIsolation;
+  workspaceChanges: readonly CommandWorkspaceChange[];
+}
+
+export interface CommandResult {
+  schemaVersion: 1;
+  spec: CommandSpec;
+  preview: CommandPreview;
+  status:
+    | "proposed"
+    | "denied"
+    | "passed"
+    | "failed"
+    | "timed-out"
+    | "cancelled"
+    | "uncertain";
+  receipt?: ExecutionReceipt;
+}
+
+export interface ExecutionCancellationReceipt {
+  schemaVersion: 1;
+  executionId: string;
+  found: boolean;
+  requestedAt: string;
+  reason?: string;
+}
+
+export interface ExecutionUncertainty {
+  schemaVersion: 1;
+  id: string;
+  executionId: string;
+  specId: string;
+  commandDigest: string;
+  workspaceId: string;
+  executable: string;
+  arguments: readonly string[];
+  cwd: string;
+  startedAt: string;
+  reason: "interrupted" | "transport-uncertain";
+}
+
+export interface ExecutorReconcileResult {
+  schemaVersion: 1;
+  uncertainties: readonly ExecutionUncertainty[];
+}
+
+export interface ExecutorAdapter extends DisposableAdapter {
+  capabilities(): Promise<ExecutorCapabilities>;
+  execute(
+    request: ExecuteCommandRequest,
+    signal: AbortSignal,
+  ): Promise<ExecutionReceipt>;
+  cancel(
+    executionId: string,
+    reason?: string,
+  ): Promise<ExecutionCancellationReceipt>;
+  reconcile(): Promise<ExecutorReconcileResult>;
 }
 
 export interface ValidatedChangeOperations {
@@ -646,11 +856,13 @@ export interface AdapterOwnership {
   provider: Ownership;
   workspace: Ownership;
   store: Ownership;
+  executor: Ownership;
 }
 
 export interface AssistantOptions {
   provider: ProviderAdapter;
   workspace: WorkspaceAdapter;
+  executor?: ExecutorAdapter;
   store?: SessionStore;
   limits?: Partial<ResourceLimits>;
   ownership?: Partial<AdapterOwnership>;
@@ -668,11 +880,16 @@ export interface StartRunInput {
   metadata?: Readonly<Record<string, string>>;
   context?: RepositoryContextOptions;
   editing?: EditingRunOptions;
+  execution?: ExecutionRunOptions;
   recovery?: RecoveryRunOptions;
 }
 
 export interface EditingRunOptions {
   mode: "preview" | "apply";
+  approvalExpiresMs?: number;
+}
+
+export interface ExecutionRunOptions {
   approvalExpiresMs?: number;
 }
 
@@ -705,7 +922,7 @@ export interface RunResult {
   references: readonly ContextReference[];
   changes: readonly ChangeResult[];
   recoveries: readonly WorkspaceRecoverChangeReceipt[];
-  commands: readonly never[];
+  commands: readonly CommandResult[];
   usage: UsageSummary;
   warnings: readonly string[];
   error?: SerializedSdkError;
@@ -739,6 +956,9 @@ export type RunEvent =
   | EventBase<"patch.proposed", { proposal: ChangeProposal }>
   | EventBase<"patch.applied", { receipt: WorkspaceApplyChangeReceipt }>
   | EventBase<"patch.recovered", { receipt: WorkspaceRecoverChangeReceipt }>
+  | EventBase<"command.proposed", { preview: CommandPreview }>
+  | EventBase<"command.output", { chunk: CommandOutputChunk }>
+  | EventBase<"command.completed", { receipt: ExecutionReceipt }>
   | EventBase<"usage.updated", UsageSummary>
   | EventBase<"approval.requested", ApprovalRequest>
   | EventBase<
@@ -751,7 +971,10 @@ export type RunEvent =
   | EventBase<"approval.expired", { requestId: string }>
   | EventBase<
       "output.truncated",
-      { family: "message.delta" | "message.completed"; omittedBytes: number }
+      {
+        family: "message.delta" | "message.completed" | "command.output";
+        omittedBytes: number;
+      }
     >
   | EventBase<"run.completed", { summary: string }>
   | EventBase<"run.failed", { error: SerializedSdkError }>
