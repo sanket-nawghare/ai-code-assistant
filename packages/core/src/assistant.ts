@@ -899,12 +899,17 @@ class FoundationRun implements RunHandle {
     if (this.#settled) return;
     this.#settled = true;
     if (this.#timer !== undefined) clearTimeout(this.#timer);
+    const partial =
+      status === "completed" ||
+      (this.#changes.length === 0 && this.#commands.length === 0)
+        ? ""
+        : ` Partial result: ${this.#changes.length} change proposal(s), ${this.#commands.length} command result(s).`;
     const result: RunResult = {
       schemaVersion: 1,
       sessionId: this.#sessionId,
       runId: this.id,
       status,
-      summary,
+      summary: `${summary}${partial}`,
       references: this.#references,
       changes: this.#changes,
       recoveries: this.#recoveries,

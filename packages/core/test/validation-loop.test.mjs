@@ -463,3 +463,92 @@ test("stops before proposing a patch beyond the repair budget", async () => {
   assert.equal(result.commands.length, 2);
   await assistant.dispose();
 });
+
+test("stops a repeated failed validation when no patch made progress", async () => {
+  const provider = new ValidationProvider();
+  provider.stream = async function* () {
+    this.calls += 1;
+    yield {
+      type: "tool.call",
+      id: `validate-${this.calls}`,
+      name: "command_propose",
+      arguments: {
+        rationale: "Run tests",
+        executable: "npm",
+        arguments: ["test"],
+      },
+    };
+    yield { type: "completed" };
+  };
+  const commandExecutor = executor("failed");
+  const assistant = createAssistant({
+    provider,
+    workspace: workspace(),
+    executor: commandExecutor,
+  });
+  const session = await assistant.createSession({ workspaceId });
+  const run = session.start({ input: "Validate", context: {}, execution: {} });
+  const consuming = (async () => {
+    for await (const event of run.events) {
+      if (event.type === "approval.requested")
+        await run.respondToApproval(event.payload.id, {
+          decision: "approve_once",
+        });
+    }
+  })();
+  const result = await run.result;
+  await consuming;
+
+  assert.equal(result.status, "failed");
+  assert.equal(result.error.code, "TOOL_REPEATED_CALL");
+  assert.equal(commandExecutor.executions.length, 1);
+  assert.match(
+    result.summary,
+    /Partial result: 0 change proposal\(s\), 1 command/,
+  );
+  await assistant.dispose();
+});
+
+test("fails closed with a partial command preview when isolation is unsupported", async () => {
+  const unavailableExecutor = executor();
+  unavailableExecutor.capabilities = async () => ({
+    contractVersion: 1,
+    available: false,
+    platform: "linux",
+    isolationMode: "unavailable",
+    workspaceOverlay: false,
+    networkIsolation: false,
+    minimalEnvironment: false,
+    processTreeTermination: false,
+    wallClockTimeout: false,
+    outputLimit: false,
+    hardCpuLimit: false,
+    hardMemoryLimit: false,
+    diskQuota: false,
+    syscallFilter: false,
+    unavailableReason: "user namespaces unavailable",
+  });
+  const assistant = createAssistant({
+    provider: new ValidationProvider(),
+    workspace: workspace(),
+    executor: unavailableExecutor,
+  });
+  const session = await assistant.createSession({ workspaceId });
+  const run = session.start({ input: "Validate", context: {}, execution: {} });
+  const consuming = (async () => {
+    for await (const event of run.events) {
+      if (event.type === "approval.requested")
+        await run.respondToApproval(event.payload.id, {
+          decision: "approve_once",
+        });
+    }
+  })();
+  const result = await run.result;
+  await consuming;
+
+  assert.equal(result.status, "failed");
+  assert.equal(result.error.code, "EXECUTOR_UNAVAILABLE");
+  assert.equal(result.commands[0].status, "proposed");
+  assert.equal(unavailableExecutor.executions.length, 0);
+  await assistant.dispose();
+});
