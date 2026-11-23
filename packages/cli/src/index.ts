@@ -5,12 +5,14 @@ import {
   createAssistant,
   SdkError,
   type ChangeRecoveryReference,
+  type ExecutorAdapter,
   type ProviderAdapter,
   type RunEvent,
   type RunResult,
   type SessionStore,
   type WorkspaceAdapter,
 } from "@ai-code-assistant/core";
+import { openLocalExecutor } from "@ai-code-assistant/executor-local";
 import {
   createGeminiProvider,
   DEFAULT_GEMINI_MODEL,
@@ -52,6 +54,10 @@ export interface CliDependencies {
     exclude?: readonly string[],
   ) => Promise<{ adapter: WorkspaceAdapter; workspaceId: string }>;
   openSessionStore?: (directory: string) => Promise<SessionStore>;
+  openExecutor?: (input: {
+    root: string;
+    workspaceId: string;
+  }) => Promise<ExecutorAdapter>;
 }
 
 interface ParsedArguments {
@@ -64,6 +70,7 @@ interface ParsedArguments {
   json: boolean;
   preview: boolean;
   apply: boolean;
+  validate: boolean;
   approve: boolean;
   deny: boolean;
   recover?: string;
@@ -82,6 +89,7 @@ Options:
   --json               Emit newline-delimited JSON
   --preview            Request an edit preview without writing files
   --apply              Request and apply an approved edit
+  --validate           Suggest and run an approved validation command
   --recover <id>       Recover one interrupted change by recovery ID or digest
   --approve            Approve the displayed write once
   --deny               Explicitly deny a proposed write
@@ -95,6 +103,7 @@ function parseArguments(args: readonly string[]): ParsedArguments {
     json: false,
     preview: false,
     apply: false,
+    validate: false,
     approve: false,
     deny: false,
     help: false,
@@ -105,6 +114,7 @@ function parseArguments(args: readonly string[]): ParsedArguments {
     if (argument === "--json") parsed.json = true;
     else if (argument === "--preview") parsed.preview = true;
     else if (argument === "--apply") parsed.apply = true;
+    else if (argument === "--validate") parsed.validate = true;
     else if (argument === "--approve") parsed.approve = true;
     else if (argument === "--deny") parsed.deny = true;
     else if (argument === "--help" || argument === "-h") parsed.help = true;
@@ -149,10 +159,15 @@ function parseArguments(args: readonly string[]): ParsedArguments {
     );
   if (parsed.approve && parsed.deny)
     throw new SdkError("INVALID_INPUT", "Use either --approve or --deny.");
-  if ((parsed.approve || parsed.deny) && writeModes === 0)
+  if (parsed.preview && parsed.validate)
     throw new SdkError(
       "INVALID_INPUT",
-      "--approve and --deny require an editing or recovery mode.",
+      "--validate can be used alone or with --apply, not with --preview.",
+    );
+  if ((parsed.approve || parsed.deny) && writeModes === 0 && !parsed.validate)
+    throw new SdkError(
+      "INVALID_INPUT",
+      "--approve and --deny require an editing, recovery, or validation mode.",
     );
   return parsed;
 }
@@ -255,6 +270,16 @@ function renderEvent(event: RunEvent, json: boolean, stdout: CliWriter): void {
     stdout.write(
       `\nRecovered ${event.payload.receipt.operations.length} operation(s).\n`,
     );
+  } else if (event.type === "command.proposed") {
+    stdout.write(
+      `\nProposed validation: ${event.payload.preview.display}\n${event.payload.preview.warning}\n`,
+    );
+  } else if (event.type === "command.output") {
+    stdout.write(event.payload.chunk.text);
+  } else if (event.type === "command.completed") {
+    stdout.write(
+      `\nValidation ${event.payload.receipt.status} (exit ${event.payload.receipt.exitCode ?? "none"}).\n`,
+    );
   }
 }
 
@@ -274,6 +299,14 @@ function renderResult(
           `- ${reference.resource.path}:${reference.startLine}-${reference.endLine} [${reference.status}]\n`,
         );
       }
+    }
+    for (const change of result.changes) {
+      if (change.validation.status === "not-run")
+        stdout.write(`\nValidation not run: ${change.validation.reason}\n`);
+      else
+        stdout.write(
+          `\nValidation ${change.validation.status}: ${change.validation.evidence}\n`,
+        );
     }
   } else {
     stderr.write(`${result.error?.message ?? result.summary}\n`);
@@ -394,14 +427,26 @@ export async function runCli(
       ? await (dependencies.openSessionStore?.(sessionDirectory) ??
           openLocalSessionStore({ directory: sessionDirectory }))
       : undefined;
+    const executor = parsed.validate
+      ? await (dependencies.openExecutor?.({
+          root: workspaceRoot,
+          workspaceId: openedWorkspace.workspaceId,
+        }) ??
+          openLocalExecutor({
+            root: workspaceRoot,
+            workspaceId: openedWorkspace.workspaceId,
+          }))
+      : undefined;
     const assistant = createAssistant({
       provider,
       workspace: openedWorkspace.adapter,
       ...(store === undefined ? {} : { store }),
+      ...(executor === undefined ? {} : { executor }),
       ownership: {
         provider: "owned",
         workspace: "owned",
         ...(store === undefined ? {} : { store: "owned" }),
+        ...(executor === undefined ? {} : { executor: "owned" }),
       },
     });
     try {
@@ -444,6 +489,7 @@ export async function runCli(
                     },
                   }
                 : {}),
+              ...(parsed.validate ? { execution: {} } : {}),
             }),
         ...(dependencies.signal === undefined
           ? {}

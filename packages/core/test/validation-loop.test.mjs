@@ -393,6 +393,10 @@ test("permits one newly approved repair and reruns the same validation after pro
   );
   assert.equal(result.changes.length, 2);
   assert.ok(result.changes.every((change) => change.status === "applied"));
+  assert.ok(
+    result.changes.every((change) => change.validation.status === "passed"),
+  );
+  assert.match(result.changes[0].validation.evidence, /npm "test": passed/);
   assert.equal(provider.calls, 5);
   await assistant.dispose();
 });
@@ -550,5 +554,140 @@ test("fails closed with a partial command preview when isolation is unsupported"
   assert.equal(result.error.code, "EXECUTOR_UNAVAILABLE");
   assert.equal(result.commands[0].status, "proposed");
   assert.equal(unavailableExecutor.executions.length, 0);
+  await assistant.dispose();
+});
+
+test("distinguishes failed validation from validation not run and preserves evidence", async () => {
+  const provider = new RepairProvider();
+  provider.stream = async function* () {
+    this.calls += 1;
+    if (this.calls === 1)
+      yield {
+        type: "tool.call",
+        id: "initial-patch",
+        name: "change_propose",
+        arguments: {
+          rationale: "Add the implementation",
+          operations: [
+            { kind: "create", path: "src/value.js", content: "bad\n" },
+          ],
+        },
+      };
+    else if (this.calls === 2)
+      yield {
+        type: "tool.call",
+        id: "failed-command",
+        name: "command_propose",
+        arguments: {
+          rationale: "Run tests",
+          executable: "npm",
+          arguments: ["test"],
+        },
+      };
+    else
+      yield {
+        type: "text.delta",
+        text: "Validation failed; repair is needed.",
+      };
+    yield { type: "completed" };
+  };
+  const assistant = createAssistant({
+    provider,
+    workspace: writableWorkspace(),
+    executor: executor("failed"),
+  });
+  const session = await assistant.createSession({ workspaceId });
+  const run = session.start({
+    input: "Implement and validate",
+    context: {},
+    editing: { mode: "apply" },
+    execution: {},
+  });
+  const consuming = (async () => {
+    for await (const event of run.events) {
+      if (event.type === "approval.requested")
+        await run.respondToApproval(event.payload.id, {
+          decision: "approve_once",
+        });
+    }
+  })();
+  const result = await run.result;
+  await consuming;
+
+  assert.equal(result.status, "completed");
+  assert.equal(result.commands[0].status, "failed");
+  assert.equal(result.changes[0].validation.status, "failed");
+  assert.match(result.changes[0].validation.evidence, /exit 1/);
+  assert.match(result.changes[0].validation.evidence, /tests failed/);
+  assert.deepEqual(result.warnings, []);
+  await assistant.dispose();
+});
+
+test("records cancellation while an approved validation command is running", async () => {
+  let markStarted;
+  const started = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  const commandExecutor = executor();
+  commandExecutor.execute = async (request, signal) => {
+    markStarted();
+    await new Promise((resolve) => {
+      if (signal.aborted) resolve();
+      else signal.addEventListener("abort", resolve, { once: true });
+    });
+    return {
+      schemaVersion: 1,
+      id: "cancelled-execution",
+      command: {
+        specId: request.spec.id,
+        digest: request.spec.digest,
+        workspaceId,
+        executable: request.spec.executable,
+        arguments: request.spec.arguments,
+        cwd: request.spec.cwd,
+        environmentKeys: [],
+        timeoutMs: request.spec.timeoutMs,
+        outputLimitBytes: request.spec.outputLimitBytes,
+      },
+      status: "cancelled",
+      startedAt: "2026-11-23T00:00:00.000Z",
+      endedAt: "2026-11-23T00:00:00.010Z",
+      durationMs: 10,
+      exitCode: null,
+      signal: "SIGTERM",
+      output: {
+        stdout: "",
+        stderr: "",
+        capturedBytes: 0,
+        omittedBytes: 0,
+        truncated: false,
+      },
+      isolation: request.isolation,
+      workspaceChanges: [],
+    };
+  };
+  const assistant = createAssistant({
+    provider: new ValidationProvider(),
+    workspace: workspace(),
+    executor: commandExecutor,
+  });
+  const session = await assistant.createSession({ workspaceId });
+  const run = session.start({ input: "Validate", context: {}, execution: {} });
+  const consuming = (async () => {
+    for await (const event of run.events) {
+      if (event.type === "approval.requested")
+        await run.respondToApproval(event.payload.id, {
+          decision: "approve_once",
+        });
+    }
+  })();
+  await started;
+  await run.cancel("user cancelled validation");
+  const result = await run.result;
+  await consuming;
+
+  assert.equal(result.status, "cancelled");
+  assert.equal(result.commands[0].status, "cancelled");
+  assert.match(result.summary, /Partial result/);
   await assistant.dispose();
 });

@@ -448,6 +448,140 @@ test("CLI application denies by default and applies only with explicit approval"
   assert.match(approved.stdout.value(), /Applied 0 reviewed operation/);
 });
 
+test("runs an explicitly approved validation command and renders evidence", async () => {
+  let calls = 0;
+  let executions = 0;
+  const fixture = dependencies({
+    environment: { GEMINI_API_KEY: "secret" },
+    createProvider: () => ({
+      kind: "validation-cli-fixture",
+      async capabilities() {
+        return { contractVersion: 1, streaming: true, toolCalls: true };
+      },
+      async *stream() {
+        calls += 1;
+        if (calls === 1)
+          yield {
+            type: "tool.call",
+            id: "validation",
+            name: "command_propose",
+            arguments: {
+              rationale: "Run the configured checks",
+              executable: "npm",
+              arguments: ["test"],
+            },
+          };
+        else yield { type: "text.delta", text: "Checks passed." };
+        yield { type: "completed" };
+      },
+    }),
+    openExecutor: async () => ({
+      kind: "validation-cli-executor",
+      async capabilities() {
+        return {
+          contractVersion: 1,
+          available: true,
+          platform: "linux",
+          isolationMode: "bubblewrap",
+          workspaceOverlay: true,
+          networkIsolation: true,
+          minimalEnvironment: true,
+          processTreeTermination: true,
+          wallClockTimeout: true,
+          outputLimit: true,
+          hardCpuLimit: false,
+          hardMemoryLimit: false,
+          diskQuota: false,
+          syscallFilter: false,
+        };
+      },
+      async execute(request) {
+        executions += 1;
+        request.onOutput?.({
+          schemaVersion: 1,
+          executionId: "cli-execution",
+          stream: "stdout",
+          index: 0,
+          text: "all tests passed\n",
+          byteLength: 17,
+        });
+        return {
+          schemaVersion: 1,
+          id: "cli-execution",
+          command: {
+            specId: request.spec.id,
+            digest: request.spec.digest,
+            workspaceId: "fixture",
+            executable: "npm",
+            arguments: ["test"],
+            cwd: ".",
+            environmentKeys: [],
+            timeoutMs: request.spec.timeoutMs,
+            outputLimitBytes: request.spec.outputLimitBytes,
+          },
+          status: "passed",
+          startedAt: "2026-11-23T00:00:00.000Z",
+          endedAt: "2026-11-23T00:00:00.010Z",
+          durationMs: 10,
+          exitCode: 0,
+          output: {
+            stdout: "all tests passed\n",
+            stderr: "",
+            capturedBytes: 17,
+            omittedBytes: 0,
+            truncated: false,
+          },
+          isolation: request.isolation,
+          workspaceChanges: [],
+        };
+      },
+      async cancel() {
+        return {
+          schemaVersion: 1,
+          executionId: "cli-execution",
+          found: false,
+          requestedAt: new Date().toISOString(),
+        };
+      },
+      async reconcile() {
+        return { schemaVersion: 1, uncertainties: [] };
+      },
+    }),
+  });
+  const opened = fixture.openWorkspace;
+  fixture.openWorkspace = async (...args) => {
+    const result = await opened(...args);
+    result.adapter.search = async () => ({
+      schemaVersion: 1,
+      matches: [
+        {
+          resource: {
+            schemaVersion: 1,
+            workspaceId: "fixture",
+            path: "README.md",
+          },
+          line: 1,
+          column: 1,
+          preview: "hello world",
+        },
+      ],
+      skipped: [],
+      truncated: false,
+    });
+    return result;
+  };
+
+  const exit = await runCli(
+    ["--validate", "--approve", "validate the project"],
+    fixture,
+  );
+  assert.equal(exit, CLI_EXIT.success, fixture.stderr.value());
+  assert.equal(executions, 1);
+  assert.match(fixture.stdout.value(), /Proposed validation: npm "test"/);
+  assert.match(fixture.stdout.value(), /all tests passed/);
+  assert.match(fixture.stdout.value(), /Validation passed \(exit 0\)/);
+});
+
 test("CLI presents actionable apply conflicts", async () => {
   const fixture = editingFixture(async () => {
     throw new SdkError("CHANGE_CONFLICT", "Reviewed base is stale.", {
