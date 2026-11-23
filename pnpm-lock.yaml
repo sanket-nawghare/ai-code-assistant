@@ -208,6 +208,12 @@ importers:
 
   packages/core: {}
 
+  packages/executor-local:
+    dependencies:
+      '@ai-code-assistant/core':
+        specifier: workspace:^
+        version: link:../core
+
   packages/provider-gemini:
     dependencies:
       '@ai-code-assistant/core':
