@@ -58,8 +58,8 @@ export const RUN_EVENT_SCHEMA_VERSION = 1 as const;
 
 const DEFAULT_LIMITS: ResourceLimits = Object.freeze({
   elapsedMs: 60_000,
-  modelCalls: 4,
-  toolCalls: 8,
+  modelCalls: 8,
+  toolCalls: 12,
   inputTokens: 100_000,
   outputTokens: 8_192,
   bytesRead: 1_048_576,
@@ -458,6 +458,9 @@ class FoundationRun implements RunHandle {
       const toolResults: string[] = [];
       let modelCalls = 0;
       let toolCalls = 0;
+      let appliedChangeGeneration = 0;
+      let failedValidation = false;
+      let repairAttempts = 0;
       while (true) {
         if (modelCalls >= this.#limits.modelCalls) {
           throw new SdkError(
@@ -593,10 +596,14 @@ class FoundationRun implements RunHandle {
               "Run tool-call budget was exhausted.",
             );
           }
-          const signature = canonicalToolCall(
+          const signature = `${canonicalToolCall(
             toolCall.name,
             toolCall.arguments,
-          );
+          )}${
+            toolCall.name === COMMAND_PROPOSAL_TOOL.name
+              ? `:generation:${appliedChangeGeneration}`
+              : ""
+          }`;
           if (repeatedCalls.has(signature)) {
             throw new SdkError(
               "TOOL_REPEATED_CALL",
@@ -668,6 +675,8 @@ class FoundationRun implements RunHandle {
                 : command,
             );
             this.#emitControl("command.completed", { receipt });
+            failedValidation =
+              receipt.status === "failed" || receipt.status === "timed-out";
             const output = formatExecutionEvidence(receipt);
             execution = {
               output,
@@ -678,6 +687,12 @@ class FoundationRun implements RunHandle {
               throw new SdkError(
                 "TOOL_NOT_ALLOWED",
                 "Change proposals are not enabled for this run.",
+              );
+            const isRepair = failedValidation;
+            if (isRepair && repairAttempts >= this.#limits.repairAttempts)
+              throw new SdkError(
+                "RESOURCE_LIMIT_EXCEEDED",
+                "Validation repair-attempt budget was exhausted.",
               );
             const validated = await validateChangeOperations({
               workspace: this.#workspace,
@@ -760,6 +775,11 @@ class FoundationRun implements RunHandle {
                     : change,
                 );
                 this.#emitControl("patch.applied", { receipt });
+                appliedChangeGeneration += 1;
+                if (isRepair) {
+                  repairAttempts += 1;
+                  failedValidation = false;
+                }
                 if (receipt.status === "partial")
                   throw new SdkError(
                     "CHANGE_PARTIAL_FAILURE",

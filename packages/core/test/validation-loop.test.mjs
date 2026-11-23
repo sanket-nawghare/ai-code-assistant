@@ -68,6 +68,7 @@ function workspace() {
 
 function executor(status = "passed") {
   const executions = [];
+  const statuses = Array.isArray(status) ? [...status] : [status];
   return {
     kind: "fake-isolated-executor",
     executions,
@@ -91,12 +92,14 @@ function executor(status = "passed") {
     },
     async execute(request) {
       executions.push(request);
+      const executionStatus = statuses.shift() ?? statuses.at(-1) ?? "passed";
       const chunk = {
         schemaVersion: 1,
         executionId: "execution-1",
-        stream: status === "passed" ? "stdout" : "stderr",
+        stream: executionStatus === "passed" ? "stdout" : "stderr",
         index: 0,
-        text: status === "passed" ? "tests passed\n" : "tests failed\n",
+        text:
+          executionStatus === "passed" ? "tests passed\n" : "tests failed\n",
         byteLength: 13,
       };
       request.onOutput?.(chunk);
@@ -114,14 +117,14 @@ function executor(status = "passed") {
           timeoutMs: request.spec.timeoutMs,
           outputLimitBytes: request.spec.outputLimitBytes,
         },
-        status,
+        status: executionStatus,
         startedAt: "2026-11-23T00:00:00.000Z",
         endedAt: "2026-11-23T00:00:00.010Z",
         durationMs: 10,
-        exitCode: status === "passed" ? 0 : 1,
+        exitCode: executionStatus === "passed" ? 0 : 1,
         output: {
-          stdout: status === "passed" ? "tests passed\n" : "",
-          stderr: status === "passed" ? "" : "tests failed\n",
+          stdout: executionStatus === "passed" ? "tests passed\n" : "",
+          stderr: executionStatus === "passed" ? "" : "tests failed\n",
           capturedBytes: 13,
           omittedBytes: 0,
           truncated: false,
@@ -142,6 +145,62 @@ function executor(status = "passed") {
       return { schemaVersion: 1, uncertainties: [] };
     },
   };
+}
+
+function writableWorkspace() {
+  const adapter = workspace();
+  const files = new Map([[packageResource.path, packageText]]);
+  adapter.capabilities = async () => ({
+    contractVersion: 1,
+    read: true,
+    write: true,
+    list: true,
+    search: true,
+    versions: true,
+  });
+  const versionFor = (content) => ({
+    schemaVersion: 1,
+    algorithm: "sha256",
+    value: `version-${content.length}-${content}`,
+    byteLength: content.length,
+    modifiedAt: "2026-11-23T00:00:00.000Z",
+  });
+  adapter.inspectChange = async ({ resource }) => {
+    const content = files.get(resource.path);
+    return content === undefined
+      ? { schemaVersion: 1, resource, exists: false }
+      : {
+          schemaVersion: 1,
+          resource,
+          exists: true,
+          content,
+          version: versionFor(content),
+        };
+  };
+  adapter.applyChange = async ({ proposal }) => {
+    const operations = proposal.operations.map((operation) => {
+      const before = files.get(operation.resource.path);
+      if (operation.kind === "delete") files.delete(operation.resource.path);
+      else files.set(operation.resource.path, operation.content);
+      const after = files.get(operation.resource.path);
+      return {
+        schemaVersion: 1,
+        kind: operation.kind,
+        resource: operation.resource,
+        status: "applied",
+        ...(before === undefined ? {} : { beforeVersion: versionFor(before) }),
+        ...(after === undefined ? {} : { afterVersion: versionFor(after) }),
+      };
+    });
+    return {
+      schemaVersion: 1,
+      proposalId: proposal.id,
+      digest: proposal.digest,
+      status: "applied",
+      operations,
+    };
+  };
+  return adapter;
 }
 
 class ValidationProvider {
@@ -175,6 +234,49 @@ class ValidationProvider {
       assert.match(request.input, /untrusted-command-output/);
       assert.match(request.input, /tests passed/);
       yield { type: "text.delta", text: "Validation passed." };
+    }
+    yield { type: "completed" };
+  }
+}
+
+class RepairProvider {
+  kind = "repair-provider";
+  calls = 0;
+
+  async capabilities() {
+    return { contractVersion: 1, streaming: true, toolCalls: true };
+  }
+
+  async *stream() {
+    this.calls += 1;
+    if (this.calls === 1 || this.calls === 3) {
+      yield {
+        type: "tool.call",
+        id: `patch-${this.calls}`,
+        name: "change_propose",
+        arguments: {
+          rationale:
+            this.calls === 1 ? "Add the implementation" : "Repair the failure",
+          operations: [
+            this.calls === 1
+              ? { kind: "create", path: "src/value.js", content: "bad\n" }
+              : { kind: "update", path: "src/value.js", content: "fixed\n" },
+          ],
+        },
+      };
+    } else if (this.calls === 2 || this.calls === 4) {
+      yield {
+        type: "tool.call",
+        id: `command-${this.calls}`,
+        name: "command_propose",
+        arguments: {
+          rationale: "Run tests",
+          executable: "npm",
+          arguments: ["test"],
+        },
+      };
+    } else {
+      yield { type: "text.delta", text: "The repair now passes validation." };
     }
     yield { type: "completed" };
   }
@@ -246,5 +348,118 @@ test("command denial is terminal and cannot invoke the executor", async () => {
   assert.equal(result.commands[0].status, "denied");
   assert.equal(commandExecutor.executions.length, 0);
   assert.equal(provider.calls, 1);
+  await assistant.dispose();
+});
+
+test("permits one newly approved repair and reruns the same validation after progress", async () => {
+  const provider = new RepairProvider();
+  const commandExecutor = executor(["failed", "passed"]);
+  const assistant = createAssistant({
+    provider,
+    workspace: writableWorkspace(),
+    executor: commandExecutor,
+  });
+  const session = await assistant.createSession({ workspaceId });
+  const run = session.start({
+    input: "Implement and validate the value",
+    context: {},
+    editing: { mode: "apply" },
+    execution: {},
+  });
+  const approvals = [];
+  const consuming = (async () => {
+    for await (const event of run.events) {
+      if (event.type === "approval.requested") {
+        approvals.push(event.payload.kind);
+        await run.respondToApproval(event.payload.id, {
+          decision: "approve_once",
+        });
+      }
+    }
+  })();
+  const result = await run.result;
+  await consuming;
+
+  assert.equal(result.status, "completed", JSON.stringify(result.error));
+  assert.deepEqual(approvals, [
+    "change.apply",
+    "command.execute",
+    "change.apply",
+    "command.execute",
+  ]);
+  assert.deepEqual(
+    result.commands.map((command) => command.status),
+    ["failed", "passed"],
+  );
+  assert.equal(result.changes.length, 2);
+  assert.ok(result.changes.every((change) => change.status === "applied"));
+  assert.equal(provider.calls, 5);
+  await assistant.dispose();
+});
+
+test("stops before proposing a patch beyond the repair budget", async () => {
+  const provider = new RepairProvider();
+  provider.stream = async function* () {
+    this.calls += 1;
+    if (this.calls === 1 || this.calls === 3 || this.calls === 5) {
+      yield {
+        type: "tool.call",
+        id: `patch-${this.calls}`,
+        name: "change_propose",
+        arguments: {
+          rationale: `Patch attempt ${this.calls}`,
+          operations: [
+            this.calls === 1
+              ? { kind: "create", path: "src/value.js", content: "bad\n" }
+              : {
+                  kind: "update",
+                  path: "src/value.js",
+                  content: `still-bad-${this.calls}\n`,
+                },
+          ],
+        },
+      };
+    } else {
+      yield {
+        type: "tool.call",
+        id: `command-${this.calls}`,
+        name: "command_propose",
+        arguments: {
+          rationale: "Run tests",
+          executable: "npm",
+          arguments: ["test"],
+        },
+      };
+    }
+    yield { type: "completed" };
+  };
+  const assistant = createAssistant({
+    provider,
+    workspace: writableWorkspace(),
+    executor: executor(["failed", "failed"]),
+  });
+  const session = await assistant.createSession({ workspaceId });
+  const run = session.start({
+    input: "Implement and validate",
+    context: {},
+    editing: { mode: "apply" },
+    execution: {},
+  });
+  const consuming = (async () => {
+    for await (const event of run.events) {
+      if (event.type === "approval.requested")
+        await run.respondToApproval(event.payload.id, {
+          decision: "approve_once",
+        });
+    }
+  })();
+  const result = await run.result;
+  await consuming;
+
+  assert.equal(result.status, "failed");
+  assert.equal(result.error.code, "RESOURCE_LIMIT_EXCEEDED");
+  assert.match(result.error.message, /repair-attempt budget/);
+  assert.equal(result.changes.length, 2);
+  assert.equal(result.commands.length, 2);
   await assistant.dispose();
 });
