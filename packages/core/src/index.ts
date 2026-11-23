@@ -72,6 +72,7 @@ export type {
   ExecutorCapabilities,
   ExecuteCommandRequest,
   ExecutionOutputSummary,
+  ExecutionCancellationReceipt,
   ExecutionReceipt,
   ExecutedCommand,
   RecoveryRunOptions,

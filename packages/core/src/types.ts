@@ -476,12 +476,24 @@ export interface ExecutionReceipt {
   isolation: CommandNegotiatedIsolation;
 }
 
+export interface ExecutionCancellationReceipt {
+  schemaVersion: 1;
+  executionId: string;
+  found: boolean;
+  requestedAt: string;
+  reason?: string;
+}
+
 export interface ExecutorAdapter extends DisposableAdapter {
   capabilities(): Promise<ExecutorCapabilities>;
   execute(
     request: ExecuteCommandRequest,
     signal: AbortSignal,
   ): Promise<ExecutionReceipt>;
+  cancel(
+    executionId: string,
+    reason?: string,
+  ): Promise<ExecutionCancellationReceipt>;
 }
 
 export interface ValidatedChangeOperations {

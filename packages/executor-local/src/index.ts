@@ -10,6 +10,7 @@ import {
   type CommandSpec,
   type ExecuteCommandRequest,
   type ExecutionReceipt,
+  type ExecutionCancellationReceipt,
   type ExecutorAdapter,
   type ExecutorCapabilities,
 } from "@ai-code-assistant/core";
@@ -20,6 +21,12 @@ export interface LocalExecutorOptions {
   bwrapPath?: string;
   allowedExecutables?: readonly string[];
   executableSearchPaths?: readonly string[];
+  terminationGraceMs?: number;
+}
+
+interface ActiveExecution {
+  terminate: (reason: "cancel" | "timeout") => void;
+  closed: Promise<void>;
 }
 
 const unavailable = (reason: string): ExecutorCapabilities =>
@@ -119,7 +126,11 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
   readonly #bwrapPath: string;
   readonly #allowedExecutables: ReadonlySet<string>;
   readonly #executableSearchPaths: readonly string[];
+  readonly #terminationGraceMs: number;
+  readonly #active = new Map<string, ActiveExecution>();
   #capabilities: Promise<ExecutorCapabilities> | undefined;
+  #disposePromise: Promise<void> | undefined;
+  #disposed = false;
 
   private constructor(
     root: string,
@@ -127,12 +138,14 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
     bwrapPath: string,
     allowedExecutables: readonly string[],
     executableSearchPaths: readonly string[],
+    terminationGraceMs: number,
   ) {
     this.#root = root;
     this.workspaceId = workspaceId;
     this.#bwrapPath = bwrapPath;
     this.#allowedExecutables = new Set(allowedExecutables);
     this.#executableSearchPaths = executableSearchPaths;
+    this.#terminationGraceMs = terminationGraceMs;
   }
 
   static async open(
@@ -154,6 +167,16 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
         "INVALID_CONFIGURATION",
         "Executor workspace root must be a directory.",
       );
+    const terminationGraceMs = options.terminationGraceMs ?? 250;
+    if (
+      !Number.isSafeInteger(terminationGraceMs) ||
+      terminationGraceMs < 1 ||
+      terminationGraceMs > 10_000
+    )
+      throw new SdkError(
+        "INVALID_CONFIGURATION",
+        "Executor termination grace must be from 1 through 10000 ms.",
+      );
     return new LocalExecutorAdapter(
       root,
       options.workspaceId.trim(),
@@ -161,6 +184,7 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
       options.allowedExecutables ?? ["node", "npm", "npx", "pnpm"],
       options.executableSearchPaths ??
         (process.env.PATH ?? "/usr/bin:/bin").split(delimiter),
+      terminationGraceMs,
     );
   }
 
@@ -173,6 +197,8 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
     request: ExecuteCommandRequest,
     signal: AbortSignal,
   ): Promise<ExecutionReceipt> {
+    if (this.#disposed)
+      throw new SdkError("ADAPTER_FAILURE", "Executor is disposed.");
     if (request.spec.workspaceId !== this.workspaceId)
       throw new SdkError(
         "WORKSPACE_CONFLICT",
@@ -223,6 +249,31 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
       request.onOutput,
       started,
     );
+  }
+
+  async cancel(
+    executionId: string,
+    reason?: string,
+  ): Promise<ExecutionCancellationReceipt> {
+    const active = this.#active.get(executionId);
+    active?.terminate("cancel");
+    return Object.freeze({
+      schemaVersion: 1,
+      executionId,
+      found: active !== undefined,
+      requestedAt: new Date().toISOString(),
+      ...(reason === undefined ? {} : { reason }),
+    });
+  }
+
+  dispose(): Promise<void> {
+    this.#disposePromise ??= (async () => {
+      this.#disposed = true;
+      const active = [...this.#active.values()];
+      for (const execution of active) execution.terminate("cancel");
+      await Promise.all(active.map((execution) => execution.closed));
+    })();
+    return this.#disposePromise;
   }
 
   async #resolveExecutable(name: string): Promise<string> {
@@ -285,6 +336,11 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
       let index = 0;
       let timedOut = false;
       let cancelled = false;
+      let forceTimer: ReturnType<typeof setTimeout> | undefined;
+      let resolveClosed!: () => void;
+      const closed = new Promise<void>((resolve) => {
+        resolveClosed = resolve;
+      });
       const redact = (text: string): string => {
         let result = text;
         for (const value of Object.values(spec.environment))
@@ -320,6 +376,7 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
       child.stdout.on("data", (data: Buffer) => capture("stdout", data));
       child.stderr.on("data", (data: Buffer) => capture("stderr", data));
       const terminate = (reason: "timeout" | "cancel"): void => {
+        if (timedOut || cancelled) return;
         if (reason === "timeout") timedOut = true;
         else cancelled = true;
         if (child.pid !== undefined) {
@@ -328,15 +385,26 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
           } catch {
             child.kill("SIGTERM");
           }
+          forceTimer = setTimeout(() => {
+            try {
+              process.kill(-(child.pid ?? 0), "SIGKILL");
+            } catch {
+              child.kill("SIGKILL");
+            }
+          }, this.#terminationGraceMs);
         }
       };
+      this.#active.set(executionId, { terminate, closed });
       const timer = setTimeout(() => terminate("timeout"), spec.timeoutMs);
       const abort = () => terminate("cancel");
       if (signal.aborted) abort();
       else signal.addEventListener("abort", abort, { once: true });
       child.once("error", (error) => {
         clearTimeout(timer);
+        if (forceTimer !== undefined) clearTimeout(forceTimer);
         signal.removeEventListener("abort", abort);
+        this.#active.delete(executionId);
+        resolveClosed();
         rejectPromise(
           new SdkError(
             "EXECUTOR_UNAVAILABLE",
@@ -351,7 +419,10 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
       });
       child.once("close", (code, terminationSignal) => {
         clearTimeout(timer);
+        if (forceTimer !== undefined) clearTimeout(forceTimer);
         signal.removeEventListener("abort", abort);
+        this.#active.delete(executionId);
+        resolveClosed();
         const ended = Date.now();
         resolvePromise(
           Object.freeze({
