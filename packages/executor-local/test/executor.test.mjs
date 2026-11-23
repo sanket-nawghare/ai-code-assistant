@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -316,4 +324,50 @@ process.exitCode = 3;
   await assert.rejects(readFile(join(root, "created.txt"), "utf8"), {
     code: "ENOENT",
   });
+});
+
+test("reconciles interrupted execution as uncertain without replay", async () => {
+  const root = await mkdtemp(join(tmpdir(), "executor-local-restart-"));
+  const directory = join(root, ".ai-code-assistant", "execution-journal");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const record = {
+    schemaVersion: 1,
+    executionId: "execution-before-restart",
+    specId: "spec-before-restart",
+    commandDigest: "d".repeat(64),
+    workspaceId: "fixture",
+    executable: "node",
+    arguments: ["--test"],
+    cwd: ".",
+    environmentKeys: ["CI"],
+    startedAt: "2026-11-23T00:00:00.000Z",
+    status: "running",
+  };
+  const journalPath = join(directory, "execution-before-restart.json");
+  await writeFile(journalPath, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  const executor = await openLocalExecutor({
+    root,
+    workspaceId: "fixture",
+    bwrapPath: await fakeBubblewrap(root),
+  });
+
+  const reconciled = await executor.reconcile();
+  assert.deepEqual(reconciled.uncertainties, [
+    {
+      schemaVersion: 1,
+      id: "uncertain:execution-before-restart",
+      executionId: "execution-before-restart",
+      specId: "spec-before-restart",
+      commandDigest: "d".repeat(64),
+      workspaceId: "fixture",
+      executable: "node",
+      arguments: ["--test"],
+      cwd: ".",
+      startedAt: "2026-11-23T00:00:00.000Z",
+      reason: "interrupted",
+    },
+  ]);
+  assert.equal((await stat(directory)).mode & 0o777, 0o700);
+  assert.equal((await stat(journalPath)).mode & 0o777, 0o600);
+  assert.deepEqual(await readdir(directory), ["execution-before-restart.json"]);
 });

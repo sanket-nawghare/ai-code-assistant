@@ -8,8 +8,10 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   stat,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
@@ -25,6 +27,8 @@ import {
   type ExecutionCancellationReceipt,
   type ExecutorAdapter,
   type ExecutorCapabilities,
+  type ExecutorReconcileResult,
+  type ExecutionUncertainty,
 } from "@ai-code-assistant/core";
 
 export interface LocalExecutorOptions {
@@ -39,6 +43,21 @@ export interface LocalExecutorOptions {
 interface ActiveExecution {
   terminate: (reason: "cancel" | "timeout") => void;
   closed: Promise<void>;
+}
+
+interface ExecutionJournal {
+  schemaVersion: 1;
+  executionId: string;
+  specId: string;
+  commandDigest: string;
+  workspaceId: string;
+  executable: string;
+  arguments: readonly string[];
+  cwd: string;
+  environmentKeys: readonly string[];
+  startedAt: string;
+  status: "running" | "completed" | "uncertain";
+  terminalStatus?: ExecutionReceipt["status"];
 }
 
 const unavailable = (reason: string): ExecutorCapabilities =>
@@ -231,6 +250,29 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
     const runtime = this.#runtimeMount(resolved);
     const executionId = randomUUID();
     const started = Date.now();
+    const journalDirectory = join(
+      this.#root,
+      ".ai-code-assistant",
+      "execution-journal",
+    );
+    await mkdir(journalDirectory, { recursive: true, mode: 0o700 });
+    const journalPath = join(journalDirectory, `${executionId}.json`);
+    const journal: ExecutionJournal = {
+      schemaVersion: 1,
+      executionId,
+      specId: request.spec.id,
+      commandDigest: request.spec.digest,
+      workspaceId: request.spec.workspaceId,
+      executable: request.spec.executable,
+      arguments: request.spec.arguments,
+      cwd: request.spec.cwd,
+      environmentKeys: Object.freeze(
+        Object.keys(request.spec.environment).sort(),
+      ),
+      startedAt: new Date(started).toISOString(),
+      status: "running",
+    };
+    await this.#writeJournal(journalPath, journal);
     const beforeHost = await this.#snapshotHost();
     const scratch = await mkdtemp(join(tmpdir(), "ai-code-execution-"));
     const upper = join(scratch, "upper");
@@ -276,13 +318,97 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
         this.#snapshotHost(),
       ]);
       const hostChanges = this.#compareSnapshots(beforeHost, afterHost);
+      journal.status = "completed";
+      journal.terminalStatus = receipt.status;
+      await this.#writeJournal(journalPath, journal);
       return Object.freeze({
         ...receipt,
         workspaceChanges: Object.freeze([...sandboxChanges, ...hostChanges]),
       });
+    } catch (error) {
+      journal.status = "uncertain";
+      await this.#writeJournal(journalPath, journal).catch(() => undefined);
+      throw error;
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
+  }
+
+  async reconcile(): Promise<ExecutorReconcileResult> {
+    const directory = join(
+      this.#root,
+      ".ai-code-assistant",
+      "execution-journal",
+    );
+    let names: string[];
+    try {
+      names = (await readdir(directory))
+        .filter((name) => name.endsWith(".json"))
+        .sort();
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        return Object.freeze({
+          schemaVersion: 1,
+          uncertainties: Object.freeze([]),
+        });
+      throw new SdkError(
+        "ADAPTER_FAILURE",
+        "Execution journal could not be reconciled.",
+      );
+    }
+    const uncertainties: ExecutionUncertainty[] = [];
+    for (const name of names) {
+      const journal = JSON.parse(
+        await readFile(join(directory, name), "utf8"),
+      ) as ExecutionJournal;
+      if (
+        journal.schemaVersion !== 1 ||
+        journal.workspaceId !== this.workspaceId ||
+        !["running", "completed", "uncertain"].includes(journal.status)
+      )
+        throw new SdkError(
+          "ADAPTER_FAILURE",
+          "Execution journal contains an invalid record.",
+        );
+      if (journal.status === "completed") continue;
+      uncertainties.push(
+        Object.freeze({
+          schemaVersion: 1,
+          id: `uncertain:${journal.executionId}`,
+          executionId: journal.executionId,
+          specId: journal.specId,
+          commandDigest: journal.commandDigest,
+          workspaceId: journal.workspaceId,
+          executable: journal.executable,
+          arguments: Object.freeze([...journal.arguments]),
+          cwd: journal.cwd,
+          startedAt: journal.startedAt,
+          reason:
+            journal.status === "running"
+              ? "interrupted"
+              : "transport-uncertain",
+        }),
+      );
+    }
+    return Object.freeze({
+      schemaVersion: 1,
+      uncertainties: Object.freeze(uncertainties),
+    });
+  }
+
+  async #writeJournal(path: string, journal: ExecutionJournal): Promise<void> {
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    await writeFile(temporary, `${JSON.stringify(journal)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
+    await rename(temporary, path);
   }
 
   async #snapshotHost(): Promise<Map<string, string>> {

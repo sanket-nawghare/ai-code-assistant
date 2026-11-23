@@ -491,6 +491,25 @@ export interface ExecutionCancellationReceipt {
   reason?: string;
 }
 
+export interface ExecutionUncertainty {
+  schemaVersion: 1;
+  id: string;
+  executionId: string;
+  specId: string;
+  commandDigest: string;
+  workspaceId: string;
+  executable: string;
+  arguments: readonly string[];
+  cwd: string;
+  startedAt: string;
+  reason: "interrupted" | "transport-uncertain";
+}
+
+export interface ExecutorReconcileResult {
+  schemaVersion: 1;
+  uncertainties: readonly ExecutionUncertainty[];
+}
+
 export interface ExecutorAdapter extends DisposableAdapter {
   capabilities(): Promise<ExecutorCapabilities>;
   execute(
@@ -501,6 +520,7 @@ export interface ExecutorAdapter extends DisposableAdapter {
     executionId: string,
     reason?: string,
   ): Promise<ExecutionCancellationReceipt>;
+  reconcile(): Promise<ExecutorReconcileResult>;
 }
 
 export interface ValidatedChangeOperations {
