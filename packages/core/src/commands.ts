@@ -5,7 +5,9 @@ import type {
   CommandIsolationRequest,
   CommandPreview,
   CommandSpec,
+  CommandNegotiatedIsolation,
   CreateCommandSpecInput,
+  ExecutorCapabilities,
 } from "./types.js";
 
 const DEFAULT_ISOLATION: CommandIsolationRequest = Object.freeze({
@@ -232,5 +234,57 @@ export function createCommandApprovalRequest(input: {
       },
     },
     expiresInMs: input.expiresInMs,
+  });
+}
+
+export function negotiateCommandCapabilities(
+  spec: CommandSpec,
+  capabilities: ExecutorCapabilities,
+): CommandNegotiatedIsolation {
+  const mandatory =
+    capabilities.available &&
+    capabilities.platform === "linux" &&
+    capabilities.isolationMode === "bubblewrap" &&
+    capabilities.workspaceOverlay &&
+    capabilities.networkIsolation &&
+    capabilities.minimalEnvironment &&
+    capabilities.processTreeTermination &&
+    capabilities.wallClockTimeout &&
+    capabilities.outputLimit;
+  const unsupportedRequested =
+    (spec.isolation.hardCpuLimit === true && !capabilities.hardCpuLimit) ||
+    (spec.isolation.hardMemoryLimit === true &&
+      !capabilities.hardMemoryLimit) ||
+    (spec.isolation.diskQuota === true && !capabilities.diskQuota) ||
+    (spec.isolation.syscallFilter === true && !capabilities.syscallFilter);
+  if (!mandatory || unsupportedRequested)
+    throw new SdkError(
+      "EXECUTOR_UNAVAILABLE",
+      "Requested command isolation cannot be enforced.",
+      {
+        details: {
+          isolationMode: capabilities.isolationMode,
+          unavailableReason:
+            capabilities.unavailableReason ??
+            (unsupportedRequested
+              ? "requested-hardening-not-supported"
+              : "mandatory-isolation-not-supported"),
+        },
+        userAction:
+          "Use a supported Linux Bubblewrap host or request only enforced capabilities.",
+      },
+    );
+  return Object.freeze({
+    mode: "bubblewrap",
+    workspaceOverlay: true,
+    networkIsolation: true,
+    minimalEnvironment: true,
+    processTreeTermination: true,
+    wallClockTimeout: true,
+    outputLimit: true,
+    hardCpuLimit: capabilities.hardCpuLimit,
+    hardMemoryLimit: capabilities.hardMemoryLimit,
+    diskQuota: capabilities.diskQuota,
+    syscallFilter: capabilities.syscallFilter,
   });
 }

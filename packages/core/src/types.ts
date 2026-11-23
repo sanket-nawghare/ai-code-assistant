@@ -395,6 +395,42 @@ export interface CommandPreview {
   warning: string;
 }
 
+export interface ExecutorCapabilities {
+  contractVersion: 1;
+  available: boolean;
+  platform: "linux" | "unsupported";
+  isolationMode: "bubblewrap" | "unavailable";
+  workspaceOverlay: boolean;
+  networkIsolation: boolean;
+  minimalEnvironment: boolean;
+  processTreeTermination: boolean;
+  wallClockTimeout: boolean;
+  outputLimit: boolean;
+  hardCpuLimit: boolean;
+  hardMemoryLimit: boolean;
+  diskQuota: boolean;
+  syscallFilter: boolean;
+  unavailableReason?: string;
+}
+
+export interface CommandNegotiatedIsolation {
+  mode: "bubblewrap";
+  workspaceOverlay: true;
+  networkIsolation: true;
+  minimalEnvironment: true;
+  processTreeTermination: true;
+  wallClockTimeout: true;
+  outputLimit: true;
+  hardCpuLimit: boolean;
+  hardMemoryLimit: boolean;
+  diskQuota: boolean;
+  syscallFilter: boolean;
+}
+
+export interface ExecutorAdapter extends DisposableAdapter {
+  capabilities(): Promise<ExecutorCapabilities>;
+}
+
 export interface ValidatedChangeOperations {
   schemaVersion: 1;
   workspaceId: string;

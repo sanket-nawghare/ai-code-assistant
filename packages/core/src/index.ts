@@ -17,6 +17,7 @@ export {
   createCommandApprovalRequest,
   createCommandPreview,
   createCommandSpec,
+  negotiateCommandCapabilities,
 } from "./commands.js";
 export {
   revalidateContextReferences,
@@ -45,6 +46,7 @@ export type {
   CommandIsolationRequest,
   CommandPreview,
   CommandSpec,
+  CommandNegotiatedIsolation,
   CreateCommandSpecInput,
   ModelChangeOperation,
   ModelChangeProposal,
@@ -65,6 +67,8 @@ export type {
   HostContextOrigin,
   HostContextSnapshot,
   EditingRunOptions,
+  ExecutorAdapter,
+  ExecutorCapabilities,
   RecoveryRunOptions,
   Ownership,
   ProviderAdapter,

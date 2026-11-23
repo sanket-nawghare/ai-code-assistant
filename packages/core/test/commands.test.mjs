@@ -5,6 +5,7 @@ import {
   createCommandApprovalRequest,
   createCommandPreview,
   createCommandSpec,
+  negotiateCommandCapabilities,
   SdkError,
 } from "../dist/index.js";
 
@@ -40,6 +41,66 @@ test("creates an immutable command specification and effect digest", async () =>
     arguments: ["--test", "test/other.test.mjs"],
   });
   assert.notEqual(changed.digest, first.digest);
+});
+
+const sandboxCapabilities = {
+  contractVersion: 1,
+  available: true,
+  platform: "linux",
+  isolationMode: "bubblewrap",
+  workspaceOverlay: true,
+  networkIsolation: true,
+  minimalEnvironment: true,
+  processTreeTermination: true,
+  wallClockTimeout: true,
+  outputLimit: true,
+  hardCpuLimit: false,
+  hardMemoryLimit: false,
+  diskQuota: false,
+  syscallFilter: false,
+};
+
+test("negotiates only enforceable isolation and fails closed", async () => {
+  const spec = await createCommandSpec({
+    workspaceId: "workspace",
+    rationale: "Run isolated tests",
+    executable: "node",
+  });
+  assert.deepEqual(negotiateCommandCapabilities(spec, sandboxCapabilities), {
+    mode: "bubblewrap",
+    workspaceOverlay: true,
+    networkIsolation: true,
+    minimalEnvironment: true,
+    processTreeTermination: true,
+    wallClockTimeout: true,
+    outputLimit: true,
+    hardCpuLimit: false,
+    hardMemoryLimit: false,
+    diskQuota: false,
+    syscallFilter: false,
+  });
+
+  for (const capabilities of [
+    { ...sandboxCapabilities, available: false, isolationMode: "unavailable" },
+    { ...sandboxCapabilities, networkIsolation: false },
+    { ...sandboxCapabilities, workspaceOverlay: false },
+  ]) {
+    assert.throws(
+      () => negotiateCommandCapabilities(spec, capabilities),
+      (error) =>
+        error instanceof SdkError && error.code === "EXECUTOR_UNAVAILABLE",
+    );
+  }
+  const hardLimit = await createCommandSpec({
+    workspaceId: "workspace",
+    rationale: "Require unavailable memory containment",
+    executable: "node",
+    isolation: { hardMemoryLimit: true },
+  });
+  assert.throws(
+    () => negotiateCommandCapabilities(hardLimit, sandboxCapabilities),
+    (error) => error.code === "EXECUTOR_UNAVAILABLE",
+  );
 });
 
 test("rejects shell parsing, unsafe cwd, secrets, and invalid bounds", async () => {
