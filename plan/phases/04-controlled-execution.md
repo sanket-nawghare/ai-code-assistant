@@ -13,11 +13,11 @@ Deliverables: executor adapter, command approvals, execution receipts, repair li
 
 ## 04.B — Execute and contain effects
 
-- [ ] **P04.B.1:** Implement the selected process/isolation adapter for the supported OS, with minimal inherited environment and documented filesystem/network controls.
-- [ ] **P04.B.2:** Stream bounded, redacted output while recording exit code/signal, duration, truncation, and actual isolation mode.
-- [ ] **P04.B.3:** Terminate the process tree on timeout, user cancellation, or host disposal. Verify no tracked child processes remain.
-- [ ] **P04.B.4:** Detect and report workspace changes made by commands, including changes on failure. Do not automatically revert changes whose ownership is uncertain.
-- [ ] **P04.B.5:** Define restart behavior for interrupted execution. Surface uncertainty and reconcile state; never blindly replay a command.
+- [x] **P04.B.1:** Implement the selected process/isolation adapter for the supported OS, with minimal inherited environment and documented filesystem/network controls. Evidence: adapter tests and a live Bubblewrap probe verify fail-closed Linux capability detection, read-only runtime/system mounts, a disposable workspace overlay, an empty temporary filesystem, network namespace isolation, and a cleared minimal environment; the adapter README records guarantees and limitations.
+- [x] **P04.B.2:** Stream bounded, redacted output while recording exit code/signal, duration, truncation, and actual isolation mode. Evidence: execution tests cover stdout/stderr streaming, nonzero exits, sensitive-value redaction, byte truncation, and receipts containing exit status, signal, timing, output accounting, and negotiated isolation.
+- [x] **P04.B.3:** Terminate the process tree on timeout, user cancellation, or host disposal. Verify no tracked child processes remain. Evidence: timeout, cancellation, and disposal tests launch child processes and verify the detached process group is terminated with TERM/KILL escalation and no tracked child remains.
+- [x] **P04.B.4:** Detect and report workspace changes made by commands, including changes on failure. Do not automatically revert changes whose ownership is uncertain. Evidence: tests detect sandbox writes after successful and failed commands, confirm overlay writes do not reach the host, and separately report unexpected host snapshot differences without reverting them.
+- [x] **P04.B.5:** Define restart behavior for interrupted execution. Surface uncertainty and reconcile state; never blindly replay a command. Evidence: journal tests persist restrictive execution records, reconcile running/uncertain records after restart, surface typed uncertainty, and verify reconciliation never invokes a command.
 
 ## 04.C — Close the change/validate loop
 

@@ -3,6 +3,7 @@
   "references": [
     { "path": "./packages/core" },
     { "path": "./packages/workspace-local" },
+    { "path": "./packages/executor-local" },
     { "path": "./packages/storage-local" },
     { "path": "./packages/provider-gemini" },
     { "path": "./packages/cli" },
