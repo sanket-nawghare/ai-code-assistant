@@ -6,10 +6,10 @@ Deliverables: executor adapter, command approvals, execution receipts, repair li
 
 ## 04.A — Prepare and authorize commands
 
-- [ ] **P04.A.1:** Implement command specifications with executable, arguments, cwd, environment keys, timeout, output limit, and requested isolation capabilities.
-- [ ] **P04.A.2:** Validate cwd and argument schemas; exclude implicit shell parsing. Treat repository scripts as executable code, not trusted declarations.
-- [ ] **P04.A.3:** Provide a clear command preview and approval request bound to the exact specification and run.
-- [ ] **P04.A.4:** Implement execution mode/capability negotiation and fail closed when requested restrictions cannot be enforced.
+- [x] **P04.A.1:** Implement command specifications with executable, arguments, cwd, environment keys, timeout, output limit, and requested isolation capabilities. Evidence: command-contract tests verify immutable specifications and deterministic effect digests covering every requested field.
+- [x] **P04.A.2:** Validate cwd and argument schemas; exclude implicit shell parsing. Treat repository scripts as executable code, not trusted declarations. Evidence: validation tests reject shells, command strings, traversal/absolute cwd values, NULs, secret environment keys, and invalid limits while preserving injection-like strings as literal arguments.
+- [x] **P04.A.3:** Provide a clear command preview and approval request bound to the exact specification and run. Evidence: preview tests verify executable/argument rendering, untrusted-code warning, environment key-only disclosure, and approval digests bound to command, workspace, limits, isolation, session, and run.
+- [x] **P04.A.4:** Implement execution mode/capability negotiation and fail closed when requested restrictions cannot be enforced. Evidence: negotiation tests accept the required Bubblewrap guarantees and reject unavailable, network-sharing, live-workspace, and unsupported hard-limit requests.
 
 ## 04.B — Execute and contain effects
 
