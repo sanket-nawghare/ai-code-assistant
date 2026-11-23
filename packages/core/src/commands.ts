@@ -11,6 +11,118 @@ const DEFAULT_ISOLATION: CommandIsolationRequest = Object.freeze({
   environment: "minimal",
   process: "isolated-tree",
 });
+const FORBIDDEN_EXECUTABLES = new Set([
+  "bash",
+  "cmd",
+  "dash",
+  "fish",
+  "powershell",
+  "pwsh",
+  "sh",
+  "zsh",
+]);
+const SENSITIVE_ENVIRONMENT =
+  /(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|CREDENTIAL|COOKIE|AUTH|PROXY|SSH|GPG|AWS|AZURE|GOOGLE|GEMINI|OPENAI)/i;
+
+function validateRelativeCwd(value: string): void {
+  if (
+    value === "." ||
+    (value.length > 0 &&
+      value.length <= 512 &&
+      !value.includes("\0") &&
+      !value.includes("\\") &&
+      !value.startsWith("/") &&
+      !/^[A-Za-z]:/.test(value) &&
+      value
+        .split("/")
+        .every(
+          (segment) => segment !== "" && segment !== "." && segment !== "..",
+        ))
+  )
+    return;
+  throw new SdkError(
+    "COMMAND_INVALID",
+    "Command cwd must be a normalized workspace-relative POSIX path.",
+  );
+}
+
+function validateCommandEffect(effect: {
+  executable: string;
+  arguments: readonly string[];
+  cwd: string;
+  environment: Readonly<Record<string, string>>;
+  timeoutMs: number;
+  outputLimitBytes: number;
+  isolation: CommandIsolationRequest;
+}): void {
+  if (
+    typeof effect.executable !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/.test(effect.executable) ||
+    FORBIDDEN_EXECUTABLES.has(effect.executable.toLowerCase())
+  )
+    throw new SdkError(
+      "COMMAND_INVALID",
+      "Command executable must be one shell-free program name.",
+    );
+  if (
+    !Array.isArray(effect.arguments) ||
+    effect.arguments.length > 64 ||
+    effect.arguments.some(
+      (argument) =>
+        typeof argument !== "string" ||
+        argument.length > 4096 ||
+        argument.includes("\0"),
+    )
+  )
+    throw new SdkError(
+      "COMMAND_INVALID",
+      "Command arguments must be a bounded string array.",
+    );
+  validateRelativeCwd(effect.cwd);
+  if (
+    Object.keys(effect.environment).length > 16 ||
+    Object.entries(effect.environment).some(
+      ([key, value]) =>
+        !/^[A-Z_][A-Z0-9_]{0,63}$/.test(key) ||
+        SENSITIVE_ENVIRONMENT.test(key) ||
+        typeof value !== "string" ||
+        value.length > 4096 ||
+        value.includes("\0"),
+    )
+  )
+    throw new SdkError(
+      "COMMAND_POLICY_DENIED",
+      "Command environment contains a prohibited or malformed entry.",
+    );
+  if (
+    !Number.isSafeInteger(effect.timeoutMs) ||
+    effect.timeoutMs < 1 ||
+    effect.timeoutMs > 600_000 ||
+    !Number.isSafeInteger(effect.outputLimitBytes) ||
+    effect.outputLimitBytes < 1 ||
+    effect.outputLimitBytes > 1_048_576
+  )
+    throw new SdkError(
+      "COMMAND_INVALID",
+      "Command time or output limit is outside the supported range.",
+    );
+  if (
+    effect.isolation.filesystem !== "workspace-overlay" ||
+    effect.isolation.network !== "none" ||
+    effect.isolation.environment !== "minimal" ||
+    effect.isolation.process !== "isolated-tree" ||
+    [
+      effect.isolation.hardCpuLimit,
+      effect.isolation.hardMemoryLimit,
+      effect.isolation.diskQuota,
+      effect.isolation.syscallFilter,
+    ].some((value) => value !== undefined && typeof value !== "boolean")
+  )
+    throw new SdkError(
+      "COMMAND_INVALID",
+      "Command isolation request is malformed.",
+    );
+}
 
 function canonicalize(value: unknown): string {
   if (Array.isArray(value))
@@ -61,6 +173,7 @@ export async function createCommandSpec(
       "COMMAND_INVALID",
       "Command workspace and rationale are required.",
     );
+  validateCommandEffect(effect);
   const digest = await sha256(canonicalize(effect));
   return Object.freeze({
     ...effect,
