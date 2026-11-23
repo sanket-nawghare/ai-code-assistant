@@ -8,7 +8,71 @@ import type {
   CommandNegotiatedIsolation,
   CreateCommandSpecInput,
   ExecutorCapabilities,
+  ModelCommandProposal,
+  ProviderToolDefinition,
 } from "./types.js";
+
+export const COMMAND_PROPOSAL_TOOL: ProviderToolDefinition = Object.freeze({
+  type: "function",
+  name: "command_propose",
+  description:
+    "Propose one shell-free project validation command based on inspected repository configuration and the user's requested change. Execution always requires host approval.",
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    required: ["rationale", "executable", "arguments"],
+    properties: {
+      rationale: { type: "string" },
+      executable: { type: "string" },
+      arguments: { type: "array", items: { type: "string" }, maxItems: 64 },
+      cwd: { type: "string" },
+      environment: {
+        type: "object",
+        additionalProperties: { type: "string" },
+      },
+      timeoutMs: { type: "integer", minimum: 1, maximum: 600000 },
+      outputLimitBytes: {
+        type: "integer",
+        minimum: 1,
+        maximum: 1048576,
+      },
+    },
+  },
+});
+
+export function commandSpecFromModelProposal(
+  workspaceId: string,
+  proposal: ModelCommandProposal,
+  outputLimitBytes: number,
+): Promise<CommandSpec> {
+  if (typeof proposal !== "object" || proposal === null)
+    throw new SdkError(
+      "COMMAND_INVALID",
+      "Command proposal must be an object.",
+    );
+  return createCommandSpec({
+    workspaceId,
+    rationale: proposal.rationale,
+    executable: proposal.executable,
+    ...(proposal.arguments === undefined
+      ? {}
+      : { arguments: proposal.arguments }),
+    ...(proposal.cwd === undefined ? {} : { cwd: proposal.cwd }),
+    ...(proposal.environment === undefined
+      ? {}
+      : { environment: proposal.environment }),
+    ...(proposal.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: proposal.timeoutMs }),
+    outputLimitBytes: Math.min(
+      proposal.outputLimitBytes ?? outputLimitBytes,
+      outputLimitBytes,
+    ),
+    ...(proposal.isolation === undefined
+      ? {}
+      : { isolation: proposal.isolation }),
+  });
+}
 
 const DEFAULT_ISOLATION: CommandIsolationRequest = Object.freeze({
   filesystem: "workspace-overlay",
