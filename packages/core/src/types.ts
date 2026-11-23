@@ -17,6 +17,12 @@ export type SdkErrorCode =
   | "CHANGE_ALREADY_APPLIED"
   | "CHANGE_PARTIAL_FAILURE"
   | "RECOVERY_CONFLICT"
+  | "COMMAND_INVALID"
+  | "COMMAND_POLICY_DENIED"
+  | "COMMAND_TIMEOUT"
+  | "COMMAND_FAILED"
+  | "EXECUTOR_UNAVAILABLE"
+  | "EXECUTION_UNCERTAIN"
   | "PROVIDER_AUTHENTICATION"
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_TIMEOUT"
@@ -340,6 +346,89 @@ export interface WorkspaceRecoverChangeReceipt {
   digest: string;
   status: "recovered";
   operations: readonly WorkspaceRecoveryOperationReceipt[];
+}
+
+export interface CommandIsolationRequest {
+  filesystem: "workspace-overlay";
+  network: "none";
+  environment: "minimal";
+  process: "isolated-tree";
+  hardCpuLimit?: boolean;
+  hardMemoryLimit?: boolean;
+  diskQuota?: boolean;
+  syscallFilter?: boolean;
+}
+
+export interface CommandSpec {
+  schemaVersion: 1;
+  id: string;
+  workspaceId: string;
+  rationale: string;
+  executable: string;
+  arguments: readonly string[];
+  cwd: string;
+  environment: Readonly<Record<string, string>>;
+  timeoutMs: number;
+  outputLimitBytes: number;
+  isolation: CommandIsolationRequest;
+  digest: string;
+  createdAt: string;
+}
+
+export interface CreateCommandSpecInput {
+  workspaceId: string;
+  rationale: string;
+  executable: string;
+  arguments?: readonly string[];
+  cwd?: string;
+  environment?: Readonly<Record<string, string>>;
+  timeoutMs?: number;
+  outputLimitBytes?: number;
+  isolation?: Partial<CommandIsolationRequest>;
+}
+
+export interface CommandPreview {
+  schemaVersion: 1;
+  spec: CommandSpec;
+  display: string;
+  environmentKeys: readonly string[];
+  warning: string;
+}
+
+export interface ExecutorCapabilities {
+  contractVersion: 1;
+  available: boolean;
+  platform: "linux" | "unsupported";
+  isolationMode: "bubblewrap" | "unavailable";
+  workspaceOverlay: boolean;
+  networkIsolation: boolean;
+  minimalEnvironment: boolean;
+  processTreeTermination: boolean;
+  wallClockTimeout: boolean;
+  outputLimit: boolean;
+  hardCpuLimit: boolean;
+  hardMemoryLimit: boolean;
+  diskQuota: boolean;
+  syscallFilter: boolean;
+  unavailableReason?: string;
+}
+
+export interface CommandNegotiatedIsolation {
+  mode: "bubblewrap";
+  workspaceOverlay: true;
+  networkIsolation: true;
+  minimalEnvironment: true;
+  processTreeTermination: true;
+  wallClockTimeout: true;
+  outputLimit: true;
+  hardCpuLimit: boolean;
+  hardMemoryLimit: boolean;
+  diskQuota: boolean;
+  syscallFilter: boolean;
+}
+
+export interface ExecutorAdapter extends DisposableAdapter {
+  capabilities(): Promise<ExecutorCapabilities>;
 }
 
 export interface ValidatedChangeOperations {

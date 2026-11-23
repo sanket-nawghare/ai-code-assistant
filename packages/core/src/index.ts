@@ -14,6 +14,12 @@ export {
   validateChangeOperations,
 } from "./changes.js";
 export {
+  createCommandApprovalRequest,
+  createCommandPreview,
+  createCommandSpec,
+  negotiateCommandCapabilities,
+} from "./commands.js";
+export {
   revalidateContextReferences,
   selectWorkspaceContext,
 } from "./context.js";
@@ -37,6 +43,11 @@ export type {
   ChangeResultStatus,
   ChangeUpdateOperation,
   ChangeValidationResult,
+  CommandIsolationRequest,
+  CommandPreview,
+  CommandSpec,
+  CommandNegotiatedIsolation,
+  CreateCommandSpecInput,
   ModelChangeOperation,
   ModelChangeProposal,
   DeleteReceipt,
@@ -56,6 +67,8 @@ export type {
   HostContextOrigin,
   HostContextSnapshot,
   EditingRunOptions,
+  ExecutorAdapter,
+  ExecutorCapabilities,
   RecoveryRunOptions,
   Ownership,
   ProviderAdapter,
