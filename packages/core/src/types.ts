@@ -427,8 +427,61 @@ export interface CommandNegotiatedIsolation {
   syscallFilter: boolean;
 }
 
+export interface CommandOutputChunk {
+  schemaVersion: 1;
+  executionId: string;
+  stream: "stdout" | "stderr";
+  index: number;
+  text: string;
+  byteLength: number;
+}
+
+export interface ExecuteCommandRequest {
+  spec: CommandSpec;
+  isolation: CommandNegotiatedIsolation;
+  onOutput?: (chunk: CommandOutputChunk) => void;
+}
+
+export interface ExecutionOutputSummary {
+  stdout: string;
+  stderr: string;
+  capturedBytes: number;
+  omittedBytes: number;
+  truncated: boolean;
+}
+
+export interface ExecutedCommand {
+  specId: string;
+  digest: string;
+  workspaceId: string;
+  executable: string;
+  arguments: readonly string[];
+  cwd: string;
+  environmentKeys: readonly string[];
+  timeoutMs: number;
+  outputLimitBytes: number;
+}
+
+export interface ExecutionReceipt {
+  schemaVersion: 1;
+  id: string;
+  command: ExecutedCommand;
+  status: "passed" | "failed" | "timed-out" | "cancelled" | "uncertain";
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  exitCode: number | null;
+  signal?: string;
+  output: ExecutionOutputSummary;
+  isolation: CommandNegotiatedIsolation;
+}
+
 export interface ExecutorAdapter extends DisposableAdapter {
   capabilities(): Promise<ExecutorCapabilities>;
+  execute(
+    request: ExecuteCommandRequest,
+    signal: AbortSignal,
+  ): Promise<ExecutionReceipt>;
 }
 
 export interface ValidatedChangeOperations {

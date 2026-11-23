@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { access, realpath, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 
 import {
   SdkError,
+  negotiateCommandCapabilities,
+  type CommandOutputChunk,
+  type CommandSpec,
+  type ExecuteCommandRequest,
+  type ExecutionReceipt,
   type ExecutorAdapter,
   type ExecutorCapabilities,
 } from "@ai-code-assistant/core";
@@ -13,6 +18,8 @@ export interface LocalExecutorOptions {
   root: string;
   workspaceId: string;
   bwrapPath?: string;
+  allowedExecutables?: readonly string[];
+  executableSearchPaths?: readonly string[];
 }
 
 const unavailable = (reason: string): ExecutorCapabilities =>
@@ -110,12 +117,22 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
   readonly workspaceId: string;
   readonly #root: string;
   readonly #bwrapPath: string;
+  readonly #allowedExecutables: ReadonlySet<string>;
+  readonly #executableSearchPaths: readonly string[];
   #capabilities: Promise<ExecutorCapabilities> | undefined;
 
-  private constructor(root: string, workspaceId: string, bwrapPath: string) {
+  private constructor(
+    root: string,
+    workspaceId: string,
+    bwrapPath: string,
+    allowedExecutables: readonly string[],
+    executableSearchPaths: readonly string[],
+  ) {
     this.#root = root;
     this.workspaceId = workspaceId;
     this.#bwrapPath = bwrapPath;
+    this.#allowedExecutables = new Set(allowedExecutables);
+    this.#executableSearchPaths = executableSearchPaths;
   }
 
   static async open(
@@ -141,12 +158,244 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
       root,
       options.workspaceId.trim(),
       options.bwrapPath ?? "/usr/bin/bwrap",
+      options.allowedExecutables ?? ["node", "npm", "npx", "pnpm"],
+      options.executableSearchPaths ??
+        (process.env.PATH ?? "/usr/bin:/bin").split(delimiter),
     );
   }
 
   capabilities(): Promise<ExecutorCapabilities> {
     this.#capabilities ??= this.#probe();
     return this.#capabilities;
+  }
+
+  async execute(
+    request: ExecuteCommandRequest,
+    signal: AbortSignal,
+  ): Promise<ExecutionReceipt> {
+    if (request.spec.workspaceId !== this.workspaceId)
+      throw new SdkError(
+        "WORKSPACE_CONFLICT",
+        "Command is not bound to this executor workspace.",
+      );
+    const capabilities = await this.capabilities();
+    const isolation = negotiateCommandCapabilities(request.spec, capabilities);
+    if (JSON.stringify(isolation) !== JSON.stringify(request.isolation))
+      throw new SdkError(
+        "COMMAND_POLICY_DENIED",
+        "Command isolation differs from the negotiated capabilities.",
+      );
+    const resolved = await this.#resolveExecutable(request.spec.executable);
+    const runtime = this.#runtimeMount(resolved);
+    const executionId = randomUUID();
+    const started = Date.now();
+    const args = [
+      ...sandboxBase(this.#root),
+      ...(runtime === undefined
+        ? []
+        : ["--ro-bind", runtime.host, runtime.sandbox]),
+      "--setenv",
+      "PATH",
+      runtime === undefined
+        ? "/usr/bin:/bin"
+        : `${runtime.sandbox}/bin:/usr/bin:/bin`,
+      ...Object.entries(request.spec.environment).flatMap(([key, value]) => [
+        "--setenv",
+        key,
+        value,
+      ]),
+      "--chdir",
+      request.spec.cwd === "."
+        ? "/workspace"
+        : `/workspace/${request.spec.cwd}`,
+      "--",
+      runtime === undefined
+        ? resolved
+        : `${runtime.sandbox}/bin/${request.spec.executable}`,
+      ...request.spec.arguments,
+    ];
+    return this.#spawnBounded(
+      executionId,
+      request.spec,
+      isolation,
+      args,
+      signal,
+      request.onOutput,
+      started,
+    );
+  }
+
+  async #resolveExecutable(name: string): Promise<string> {
+    if (!this.#allowedExecutables.has(name))
+      throw new SdkError(
+        "COMMAND_POLICY_DENIED",
+        "Command executable is not allowed by executor policy.",
+        { details: { executable: name } },
+      );
+    for (const directory of this.#executableSearchPaths) {
+      const candidate = join(directory, name);
+      try {
+        await access(candidate);
+        return candidate;
+      } catch {
+        // Continue through the bounded configured search path.
+      }
+    }
+    throw new SdkError(
+      "EXECUTOR_UNAVAILABLE",
+      "Allowed executable was not found.",
+      {
+        details: { executable: name },
+      },
+    );
+  }
+
+  #runtimeMount(
+    executable: string,
+  ): { host: string; sandbox: string } | undefined {
+    if (
+      executable.startsWith("/usr/") ||
+      executable.startsWith("/bin/") ||
+      executable.startsWith("/lib/") ||
+      executable.startsWith("/lib64/")
+    )
+      return undefined;
+    return { host: dirname(dirname(executable)), sandbox: "/runtime/command" };
+  }
+
+  #spawnBounded(
+    executionId: string,
+    spec: CommandSpec,
+    isolation: ExecuteCommandRequest["isolation"],
+    args: readonly string[],
+    signal: AbortSignal,
+    onOutput: ((chunk: CommandOutputChunk) => void) | undefined,
+    started: number,
+  ): Promise<ExecutionReceipt> {
+    return new Promise((resolvePromise, rejectPromise) => {
+      const child = spawn(this.#bwrapPath, args, {
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+      });
+      let stdout = "";
+      let stderr = "";
+      let capturedBytes = 0;
+      let omittedBytes = 0;
+      let index = 0;
+      let timedOut = false;
+      let cancelled = false;
+      const redact = (text: string): string => {
+        let result = text;
+        for (const value of Object.values(spec.environment))
+          if (value.length >= 4)
+            result = result.replaceAll(value, "[REDACTED]");
+        return result.replace(
+          /\b(?:ghp|sk|AIza)[-_A-Za-z0-9]{12,}\b/g,
+          "[REDACTED]",
+        );
+      };
+      const capture = (stream: "stdout" | "stderr", data: Buffer): void => {
+        const safe = Buffer.from(redact(data.toString("utf8")), "utf8");
+        const remaining = Math.max(0, spec.outputLimitBytes - capturedBytes);
+        const accepted = safe.subarray(0, remaining);
+        omittedBytes += safe.byteLength - accepted.byteLength;
+        if (accepted.byteLength === 0) return;
+        capturedBytes += accepted.byteLength;
+        const text = accepted.toString("utf8");
+        if (stream === "stdout") stdout += text;
+        else stderr += text;
+        onOutput?.(
+          Object.freeze({
+            schemaVersion: 1,
+            executionId,
+            stream,
+            index,
+            text,
+            byteLength: accepted.byteLength,
+          }),
+        );
+        index += 1;
+      };
+      child.stdout.on("data", (data: Buffer) => capture("stdout", data));
+      child.stderr.on("data", (data: Buffer) => capture("stderr", data));
+      const terminate = (reason: "timeout" | "cancel"): void => {
+        if (reason === "timeout") timedOut = true;
+        else cancelled = true;
+        if (child.pid !== undefined) {
+          try {
+            process.kill(-child.pid, "SIGTERM");
+          } catch {
+            child.kill("SIGTERM");
+          }
+        }
+      };
+      const timer = setTimeout(() => terminate("timeout"), spec.timeoutMs);
+      const abort = () => terminate("cancel");
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        rejectPromise(
+          new SdkError(
+            "EXECUTOR_UNAVAILABLE",
+            "Sandbox process could not start.",
+            {
+              details: {
+                cause: (error as NodeJS.ErrnoException).code ?? "spawn-failed",
+              },
+            },
+          ),
+        );
+      });
+      child.once("close", (code, terminationSignal) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        const ended = Date.now();
+        resolvePromise(
+          Object.freeze({
+            schemaVersion: 1,
+            id: executionId,
+            command: Object.freeze({
+              specId: spec.id,
+              digest: spec.digest,
+              workspaceId: spec.workspaceId,
+              executable: spec.executable,
+              arguments: spec.arguments,
+              cwd: spec.cwd,
+              environmentKeys: Object.freeze(
+                Object.keys(spec.environment).sort(),
+              ),
+              timeoutMs: spec.timeoutMs,
+              outputLimitBytes: spec.outputLimitBytes,
+            }),
+            status: timedOut
+              ? "timed-out"
+              : cancelled
+                ? "cancelled"
+                : code === 0
+                  ? "passed"
+                  : "failed",
+            startedAt: new Date(started).toISOString(),
+            endedAt: new Date(ended).toISOString(),
+            durationMs: ended - started,
+            exitCode: code,
+            ...(terminationSignal === null
+              ? {}
+              : { signal: terminationSignal }),
+            output: Object.freeze({
+              stdout,
+              stderr,
+              capturedBytes,
+              omittedBytes,
+              truncated: omittedBytes > 0,
+            }),
+            isolation,
+          }),
+        );
+      });
+    });
   }
 
   async #probe(): Promise<ExecutorCapabilities> {
@@ -157,6 +406,7 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
       const marker = `.executor-probe-${randomUUID()}`;
       await runProbe(this.#bwrapPath, [
         ...sandboxBase(this.#root),
+        "--",
         "/usr/bin/touch",
         resolve("/workspace", marker),
       ]);
