@@ -256,10 +256,13 @@ export interface ChangeResult {
   receipt?: WorkspaceApplyChangeReceipt;
 }
 
-export interface ChangeValidationResult {
-  status: "not-run";
-  reason: string;
-}
+export type ChangeValidationResult =
+  | { status: "not-run"; reason: string }
+  | {
+      status: "passed" | "failed";
+      commandId: string;
+      evidence: string;
+    };
 
 export interface CreateChangeProposalInput {
   workspaceId: string;
@@ -387,6 +390,17 @@ export interface CreateCommandSpecInput {
   isolation?: Partial<CommandIsolationRequest>;
 }
 
+export interface ModelCommandProposal {
+  rationale: string;
+  executable: string;
+  arguments?: readonly string[];
+  cwd?: string;
+  environment?: Readonly<Record<string, string>>;
+  timeoutMs?: number;
+  outputLimitBytes?: number;
+  isolation?: Partial<CommandIsolationRequest>;
+}
+
 export interface CommandPreview {
   schemaVersion: 1;
   spec: CommandSpec;
@@ -481,6 +495,21 @@ export interface ExecutionReceipt {
   output: ExecutionOutputSummary;
   isolation: CommandNegotiatedIsolation;
   workspaceChanges: readonly CommandWorkspaceChange[];
+}
+
+export interface CommandResult {
+  schemaVersion: 1;
+  spec: CommandSpec;
+  preview: CommandPreview;
+  status:
+    | "proposed"
+    | "denied"
+    | "passed"
+    | "failed"
+    | "timed-out"
+    | "cancelled"
+    | "uncertain";
+  receipt?: ExecutionReceipt;
 }
 
 export interface ExecutionCancellationReceipt {
@@ -827,11 +856,13 @@ export interface AdapterOwnership {
   provider: Ownership;
   workspace: Ownership;
   store: Ownership;
+  executor: Ownership;
 }
 
 export interface AssistantOptions {
   provider: ProviderAdapter;
   workspace: WorkspaceAdapter;
+  executor?: ExecutorAdapter;
   store?: SessionStore;
   limits?: Partial<ResourceLimits>;
   ownership?: Partial<AdapterOwnership>;
@@ -849,11 +880,16 @@ export interface StartRunInput {
   metadata?: Readonly<Record<string, string>>;
   context?: RepositoryContextOptions;
   editing?: EditingRunOptions;
+  execution?: ExecutionRunOptions;
   recovery?: RecoveryRunOptions;
 }
 
 export interface EditingRunOptions {
   mode: "preview" | "apply";
+  approvalExpiresMs?: number;
+}
+
+export interface ExecutionRunOptions {
   approvalExpiresMs?: number;
 }
 
@@ -886,7 +922,7 @@ export interface RunResult {
   references: readonly ContextReference[];
   changes: readonly ChangeResult[];
   recoveries: readonly WorkspaceRecoverChangeReceipt[];
-  commands: readonly never[];
+  commands: readonly CommandResult[];
   usage: UsageSummary;
   warnings: readonly string[];
   error?: SerializedSdkError;
@@ -920,6 +956,9 @@ export type RunEvent =
   | EventBase<"patch.proposed", { proposal: ChangeProposal }>
   | EventBase<"patch.applied", { receipt: WorkspaceApplyChangeReceipt }>
   | EventBase<"patch.recovered", { receipt: WorkspaceRecoverChangeReceipt }>
+  | EventBase<"command.proposed", { preview: CommandPreview }>
+  | EventBase<"command.output", { chunk: CommandOutputChunk }>
+  | EventBase<"command.completed", { receipt: ExecutionReceipt }>
   | EventBase<"usage.updated", UsageSummary>
   | EventBase<"approval.requested", ApprovalRequest>
   | EventBase<
@@ -932,7 +971,10 @@ export type RunEvent =
   | EventBase<"approval.expired", { requestId: string }>
   | EventBase<
       "output.truncated",
-      { family: "message.delta" | "message.completed"; omittedBytes: number }
+      {
+        family: "message.delta" | "message.completed" | "command.output";
+        omittedBytes: number;
+      }
     >
   | EventBase<"run.completed", { summary: string }>
   | EventBase<"run.failed", { error: SerializedSdkError }>

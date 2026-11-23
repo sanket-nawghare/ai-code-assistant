@@ -14,9 +14,12 @@ export {
   validateChangeOperations,
 } from "./changes.js";
 export {
+  COMMAND_PROPOSAL_TOOL,
+  commandSpecFromModelProposal,
   createCommandApprovalRequest,
   createCommandPreview,
   createCommandSpec,
+  formatExecutionEvidence,
   negotiateCommandCapabilities,
 } from "./commands.js";
 export {
@@ -44,12 +47,14 @@ export type {
   ChangeUpdateOperation,
   ChangeValidationResult,
   CommandIsolationRequest,
+  CommandResult,
   CommandPreview,
   CommandSpec,
   CommandWorkspaceChange,
   CommandNegotiatedIsolation,
   CommandOutputChunk,
   CreateCommandSpecInput,
+  ModelCommandProposal,
   ModelChangeOperation,
   ModelChangeProposal,
   DeleteReceipt,
@@ -69,6 +74,7 @@ export type {
   HostContextOrigin,
   HostContextSnapshot,
   EditingRunOptions,
+  ExecutionRunOptions,
   ExecutorAdapter,
   ExecutorCapabilities,
   ExecutorReconcileResult,
