@@ -19,6 +19,7 @@ export {
   createCommandApprovalRequest,
   createCommandPreview,
   createCommandSpec,
+  formatExecutionEvidence,
   negotiateCommandCapabilities,
 } from "./commands.js";
 export {

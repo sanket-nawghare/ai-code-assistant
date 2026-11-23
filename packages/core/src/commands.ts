@@ -8,9 +8,28 @@ import type {
   CommandNegotiatedIsolation,
   CreateCommandSpecInput,
   ExecutorCapabilities,
+  ExecutionReceipt,
   ModelCommandProposal,
   ProviderToolDefinition,
 } from "./types.js";
+
+export function formatExecutionEvidence(receipt: ExecutionReceipt): string {
+  return JSON.stringify({
+    trust: "untrusted-command-output",
+    commandId: receipt.command.specId,
+    digest: receipt.command.digest,
+    status: receipt.status,
+    exitCode: receipt.exitCode,
+    signal: receipt.signal,
+    durationMs: receipt.durationMs,
+    stdout: receipt.output.stdout,
+    stderr: receipt.output.stderr,
+    capturedBytes: receipt.output.capturedBytes,
+    truncated: receipt.output.truncated,
+    omittedBytes: receipt.output.omittedBytes,
+    workspaceChanges: receipt.workspaceChanges,
+  });
+}
 
 export const COMMAND_PROPOSAL_TOOL: ProviderToolDefinition = Object.freeze({
   type: "function",

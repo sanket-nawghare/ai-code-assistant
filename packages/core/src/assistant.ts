@@ -12,6 +12,7 @@ import {
   commandSpecFromModelProposal,
   createCommandApprovalRequest,
   createCommandPreview,
+  formatExecutionEvidence,
   negotiateCommandCapabilities,
 } from "./commands.js";
 import {
@@ -667,19 +668,7 @@ class FoundationRun implements RunHandle {
                 : command,
             );
             this.#emitControl("command.completed", { receipt });
-            const output = JSON.stringify({
-              commandId: spec.id,
-              digest: spec.digest,
-              status: receipt.status,
-              exitCode: receipt.exitCode,
-              signal: receipt.signal,
-              durationMs: receipt.durationMs,
-              stdout: receipt.output.stdout,
-              stderr: receipt.output.stderr,
-              truncated: receipt.output.truncated,
-              omittedBytes: receipt.output.omittedBytes,
-              workspaceChanges: receipt.workspaceChanges,
-            });
+            const output = formatExecutionEvidence(receipt);
             execution = {
               output,
               bytesRead: new TextEncoder().encode(output).byteLength,

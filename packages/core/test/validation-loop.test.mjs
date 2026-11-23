@@ -171,6 +171,9 @@ class ValidationProvider {
         },
       };
     } else {
+      assert.match(request.input, /untrusted repository and command data/);
+      assert.match(request.input, /untrusted-command-output/);
+      assert.match(request.input, /tests passed/);
       yield { type: "text.delta", text: "Validation passed." };
     }
     yield { type: "completed" };
