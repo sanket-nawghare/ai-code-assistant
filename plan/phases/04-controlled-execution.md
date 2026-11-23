@@ -21,11 +21,11 @@ Deliverables: executor adapter, command approvals, execution receipts, repair li
 
 ## 04.C — Close the change/validate loop
 
-- [ ] **P04.C.1:** Suggest validation commands from inspected project configuration and user intent; require approval before execution.
-- [ ] **P04.C.2:** Feed bounded execution evidence into result synthesis, treating command output as untrusted data.
-- [ ] **P04.C.3:** On failure, propose a follow-up patch within repair budgets. Every new patch or command requires its own applicable approval.
-- [ ] **P04.C.4:** Stop on denial, cancellation, exhausted budgets, repeated no-progress failures, or unsupported capabilities; provide a useful partial result.
-- [ ] **P04.C.5:** Clearly distinguish passing validation, failing validation, and validation not run. Show the command and relevant evidence.
+- [x] **P04.C.1:** Suggest validation commands from inspected project configuration and user intent; require approval before execution. Evidence: validation-loop tests ground an `npm test` suggestion in inspected `package.json`, bind its preview to a `command.execute` approval, execute only after approval, and prove denial produces zero executor calls.
+- [x] **P04.C.2:** Feed bounded execution evidence into result synthesis, treating command output as untrusted data. Evidence: receipt formatting tags command output as untrusted, retains bounded stdout/stderr, exit, timing, truncation, and workspace effects, and tests verify the synthesis request contains both the warning and observed evidence.
+- [x] **P04.C.3:** On failure, propose a follow-up patch within repair budgets. Every new patch or command requires its own applicable approval. Evidence: an end-to-end deterministic test performs approved patch → approved failing check → separately approved repair → separately approved passing rerun; a second repair is rejected by the configured budget.
+- [x] **P04.C.4:** Stop on denial, cancellation, exhausted budgets, repeated no-progress failures, or unsupported capabilities; provide a useful partial result. Evidence: tests cover each stop family, retain prior typed change/command records, reject an identical failed command without an intervening applied change, and fail closed before execution when Bubblewrap guarantees are unavailable.
+- [x] **P04.C.5:** Clearly distinguish passing validation, failing validation, and validation not run. Show the command and relevant evidence. Evidence: public results attach `passed`/`failed` command evidence to applied changes while unchanged previews remain `not-run`; CLI tests verify `--validate --approve` renders the exact command, streamed evidence, exit code, and terminal status.
 
 ## Verification and exit gate
 
@@ -34,3 +34,5 @@ Deliverables: executor adapter, command approvals, execution receipts, repair li
 - Meet the initial bounded-edit and failure/recovery thresholds using actual behavior checks.
 - Denial cannot be bypassed through a second tool or automatic retry. External network, installation, deployment, and Git publishing remain outside default MVP capability.
 - The first end-to-end MVP candidate completes question → proposal → approval → application → approved validation → evidence-based summary.
+
+Verification record: [Phase 04 acceptance evidence](../../evaluation/results/phase-04-controlled-execution-2026-11-23.md).
