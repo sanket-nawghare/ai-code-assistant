@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createCommandSpec, SdkError } from "../dist/index.js";
+import {
+  createCommandApprovalRequest,
+  createCommandPreview,
+  createCommandSpec,
+  SdkError,
+} from "../dist/index.js";
 
 test("creates an immutable command specification and effect digest", async () => {
   const input = {
@@ -81,4 +86,51 @@ test("keeps injection-like arguments literal without rejecting safe arrays", asy
     "$(id)",
     "a && b",
   ]);
+});
+
+test("previews and binds approval to the exact command and active run", async () => {
+  const spec = await createCommandSpec({
+    workspaceId: "workspace",
+    rationale: "Run repository tests",
+    executable: "node",
+    arguments: ["--test", "test/focused test.mjs"],
+    cwd: "packages/core",
+    environment: { NODE_ENV: "test", CI: "1" },
+    timeoutMs: 20_000,
+    outputLimitBytes: 16_384,
+  });
+  const preview = createCommandPreview(spec);
+  assert.equal(preview.display, 'node "--test" "test/focused test.mjs"');
+  assert.deepEqual(preview.environmentKeys, ["CI", "NODE_ENV"]);
+  assert.match(preview.warning, /untrusted project code/);
+  assert.doesNotMatch(JSON.stringify(preview.environmentKeys), /test|1/);
+
+  const approval = await createCommandApprovalRequest({
+    spec,
+    sessionId: "session-1",
+    runId: "run-1",
+    expiresInMs: 60_000,
+  });
+  assert.equal(approval.operationId, spec.id);
+  assert.equal(approval.runId, "run-1");
+  assert.equal(approval.kind, "command.execute");
+  assert.equal(approval.payload.effect.commandDigest, spec.digest);
+  assert.equal(approval.payload.effect.workspaceId, "workspace");
+  assert.deepEqual(
+    JSON.parse(approval.payload.effect.arguments),
+    spec.arguments,
+  );
+  assert.deepEqual(JSON.parse(approval.payload.effect.environmentKeys), [
+    "CI",
+    "NODE_ENV",
+  ]);
+  assert.doesNotMatch(JSON.stringify(approval.payload), /NODE_ENV":"test/);
+
+  const otherRun = await createCommandApprovalRequest({
+    spec,
+    sessionId: "session-1",
+    runId: "run-2",
+    expiresInMs: 60_000,
+  });
+  assert.notEqual(otherRun.payloadDigest, approval.payloadDigest);
 });

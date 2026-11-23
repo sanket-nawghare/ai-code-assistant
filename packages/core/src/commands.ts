@@ -1,6 +1,9 @@
 import { SdkError } from "./errors.js";
+import { createApprovalRequest } from "./approval.js";
 import type {
+  ApprovalRequest,
   CommandIsolationRequest,
+  CommandPreview,
   CommandSpec,
   CreateCommandSpecInput,
 } from "./types.js";
@@ -180,5 +183,54 @@ export async function createCommandSpec(
     id: globalThis.crypto.randomUUID(),
     digest,
     createdAt: new Date().toISOString(),
+  });
+}
+
+function displayArgument(value: string): string {
+  return JSON.stringify(value);
+}
+
+export function createCommandPreview(spec: CommandSpec): CommandPreview {
+  const environmentKeys = Object.freeze(Object.keys(spec.environment).sort());
+  return Object.freeze({
+    schemaVersion: 1,
+    spec,
+    display: [spec.executable, ...spec.arguments.map(displayArgument)].join(
+      " ",
+    ),
+    environmentKeys,
+    warning:
+      "Repository commands execute untrusted project code inside the requested sandbox.",
+  });
+}
+
+export function createCommandApprovalRequest(input: {
+  spec: CommandSpec;
+  sessionId: string;
+  runId: string;
+  expiresInMs: number;
+}): Promise<ApprovalRequest> {
+  const preview = createCommandPreview(input.spec);
+  return createApprovalRequest({
+    operationId: input.spec.id,
+    sessionId: input.sessionId,
+    runId: input.runId,
+    kind: "command.execute",
+    payload: {
+      summary: input.spec.rationale,
+      effect: {
+        commandDigest: input.spec.digest,
+        workspaceId: input.spec.workspaceId,
+        executable: input.spec.executable,
+        arguments: JSON.stringify(input.spec.arguments),
+        cwd: input.spec.cwd,
+        environmentKeys: JSON.stringify(preview.environmentKeys),
+        environmentDigest: "bound-in-command-digest",
+        timeoutMs: String(input.spec.timeoutMs),
+        outputLimitBytes: String(input.spec.outputLimitBytes),
+        isolation: JSON.stringify(input.spec.isolation),
+      },
+    },
+    expiresInMs: input.expiresInMs,
   });
 }

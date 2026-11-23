@@ -387,6 +387,14 @@ export interface CreateCommandSpecInput {
   isolation?: Partial<CommandIsolationRequest>;
 }
 
+export interface CommandPreview {
+  schemaVersion: 1;
+  spec: CommandSpec;
+  display: string;
+  environmentKeys: readonly string[];
+  warning: string;
+}
+
 export interface ValidatedChangeOperations {
   schemaVersion: 1;
   workspaceId: string;
