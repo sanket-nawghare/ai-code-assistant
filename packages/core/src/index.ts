@@ -13,6 +13,7 @@ export {
   generateUnifiedDiff,
   validateChangeOperations,
 } from "./changes.js";
+export { createCommandSpec } from "./commands.js";
 export {
   revalidateContextReferences,
   selectWorkspaceContext,
@@ -37,6 +38,9 @@ export type {
   ChangeResultStatus,
   ChangeUpdateOperation,
   ChangeValidationResult,
+  CommandIsolationRequest,
+  CommandSpec,
+  CreateCommandSpecInput,
   ModelChangeOperation,
   ModelChangeProposal,
   DeleteReceipt,
