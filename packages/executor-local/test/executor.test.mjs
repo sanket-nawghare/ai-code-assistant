@@ -16,10 +16,16 @@ async function fakeBubblewrap(root) {
     path,
     `#!/bin/sh
 overlay=""
+source=""
 work="/workspace"
 while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
   case "$1" in
-    --overlay-src) overlay="$2"; shift 2 ;;
+    --overlay-src) source="$2"; overlay="$2"; shift 2 ;;
+    --overlay)
+      mkdir -p "$2"
+      cp -a "$source/." "$2/"
+      overlay="$2"
+      shift 4 ;;
     --setenv) export "$2=$3"; shift 3 ;;
     --chdir) work="$2"; shift 2 ;;
     --ro-bind)
@@ -69,6 +75,7 @@ test("probes Bubblewrap capabilities and never advertises a weaker fallback", as
 });
 
 async function processTreeFixture(root) {
+  const pidPath = join(tmpdir(), `executor-child-${crypto.randomUUID()}.pid`);
   await writeFile(
     join(root, "tree.mjs"),
     `import { spawn } from "node:child_process";
@@ -76,11 +83,12 @@ import { writeFileSync } from "node:fs";
 const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
   stdio: "ignore",
 });
-writeFileSync("child.pid", String(child.pid));
+writeFileSync(${JSON.stringify(pidPath)}, String(child.pid));
 console.log("tree-started");
 setInterval(() => {}, 1000);
 `,
   );
+  return pidPath;
 }
 
 async function treeExecutor(root) {
@@ -204,10 +212,10 @@ async function assertProcessGone(pid) {
   assert.fail(`tracked child ${pid} survived termination`);
 }
 
-async function waitForPid(root) {
+async function waitForPid(path) {
   for (let attempt = 0; attempt < 200; attempt += 1) {
     try {
-      return Number(await readFile(join(root, "child.pid")));
+      return Number(await readFile(path));
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -218,7 +226,7 @@ async function waitForPid(root) {
 
 test("times out and terminates the tracked process tree", async () => {
   const root = await mkdtemp(join(tmpdir(), "executor-local-timeout-"));
-  await processTreeFixture(root);
+  const pidPath = await processTreeFixture(root);
   const executor = await treeExecutor(root);
   const spec = await createCommandSpec({
     workspaceId: "fixture",
@@ -236,13 +244,13 @@ test("times out and terminates the tracked process tree", async () => {
     new AbortController().signal,
   );
   assert.equal(receipt.status, "timed-out");
-  await assertProcessGone(await waitForPid(root));
+  await assertProcessGone(await waitForPid(pidPath));
 });
 
 test("cancellation and adapter disposal terminate active process trees", async () => {
   for (const mode of ["cancel", "dispose"]) {
     const root = await mkdtemp(join(tmpdir(), `executor-local-${mode}-`));
-    await processTreeFixture(root);
+    const pidPath = await processTreeFixture(root);
     const executor = await treeExecutor(root);
     const spec = await createCommandSpec({
       workspaceId: "fixture",
@@ -257,11 +265,55 @@ test("cancellation and adapter disposal terminate active process trees", async (
     );
     const controller = new AbortController();
     const running = executor.execute({ spec, isolation }, controller.signal);
-    const pid = await waitForPid(root);
+    const pid = await waitForPid(pidPath);
     if (mode === "cancel") controller.abort(new Error("test cancel"));
     else await executor.dispose();
     const receipt = await running;
     assert.equal(receipt.status, "cancelled");
     await assertProcessGone(pid);
   }
+});
+
+test("reports discarded sandbox changes even when validation fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "executor-local-changes-"));
+  await writeFile(join(root, "existing.txt"), "before\n");
+  await writeFile(
+    join(root, "mutate.mjs"),
+    `import { writeFileSync } from "node:fs";
+writeFileSync("existing.txt", "sandbox modified\\n");
+writeFileSync("created.txt", "sandbox created\\n");
+process.exitCode = 3;
+`,
+  );
+  const executor = await treeExecutor(root);
+  const spec = await createCommandSpec({
+    workspaceId: "fixture",
+    rationale: "Detect validation side effects",
+    executable: "node",
+    arguments: ["mutate.mjs"],
+  });
+  const isolation = negotiateCommandCapabilities(
+    spec,
+    await executor.capabilities(),
+  );
+  const receipt = await executor.execute(
+    { spec, isolation },
+    new AbortController().signal,
+  );
+  assert.equal(receipt.status, "failed");
+  assert.deepEqual(
+    receipt.workspaceChanges.map(({ path, kind, scope }) => ({
+      path,
+      kind,
+      scope,
+    })),
+    [
+      { path: "created.txt", kind: "created", scope: "sandbox" },
+      { path: "existing.txt", kind: "modified", scope: "sandbox" },
+    ],
+  );
+  assert.equal(await readFile(join(root, "existing.txt"), "utf8"), "before\n");
+  await assert.rejects(readFile(join(root, "created.txt"), "utf8"), {
+    code: "ENOENT",
+  });
 });

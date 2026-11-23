@@ -462,6 +462,12 @@ export interface ExecutedCommand {
   outputLimitBytes: number;
 }
 
+export interface CommandWorkspaceChange {
+  path: string;
+  kind: "created" | "modified" | "deleted";
+  scope: "sandbox" | "host";
+}
+
 export interface ExecutionReceipt {
   schemaVersion: 1;
   id: string;
@@ -474,6 +480,7 @@ export interface ExecutionReceipt {
   signal?: string;
   output: ExecutionOutputSummary;
   isolation: CommandNegotiatedIsolation;
+  workspaceChanges: readonly CommandWorkspaceChange[];
 }
 
 export interface ExecutionCancellationReceipt {

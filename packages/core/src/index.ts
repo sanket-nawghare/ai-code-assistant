@@ -46,6 +46,7 @@ export type {
   CommandIsolationRequest,
   CommandPreview,
   CommandSpec,
+  CommandWorkspaceChange,
   CommandNegotiatedIsolation,
   CommandOutputChunk,
   CreateCommandSpecInput,

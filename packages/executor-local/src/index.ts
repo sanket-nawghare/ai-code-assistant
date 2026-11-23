@@ -1,13 +1,25 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { access, realpath, stat } from "node:fs/promises";
-import { delimiter, dirname, join, resolve } from "node:path";
+import {
+  access,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 
 import {
   SdkError,
   negotiateCommandCapabilities,
   type CommandOutputChunk,
   type CommandSpec,
+  type CommandWorkspaceChange,
   type ExecuteCommandRequest,
   type ExecutionReceipt,
   type ExecutionCancellationReceipt,
@@ -67,7 +79,10 @@ function runProbe(executable: string, args: readonly string[]): Promise<void> {
   });
 }
 
-function sandboxBase(root: string): string[] {
+function sandboxBase(
+  root: string,
+  overlay?: { upper: string; work: string },
+): string[] {
   return [
     "--unshare-all",
     "--die-with-parent",
@@ -100,8 +115,9 @@ function sandboxBase(root: string): string[] {
     "/workspace",
     "--overlay-src",
     root,
-    "--tmp-overlay",
-    "/workspace",
+    ...(overlay === undefined
+      ? ["--tmp-overlay", "/workspace"]
+      : ["--overlay", overlay.upper, overlay.work, "/workspace"]),
     "--setenv",
     "PATH",
     "/usr/bin:/bin",
@@ -215,8 +231,13 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
     const runtime = this.#runtimeMount(resolved);
     const executionId = randomUUID();
     const started = Date.now();
+    const beforeHost = await this.#snapshotHost();
+    const scratch = await mkdtemp(join(tmpdir(), "ai-code-execution-"));
+    const upper = join(scratch, "upper");
+    const work = join(scratch, "work");
+    await Promise.all([mkdir(upper), mkdir(work)]);
     const args = [
-      ...sandboxBase(this.#root),
+      ...sandboxBase(this.#root, { upper, work }),
       ...(runtime === undefined
         ? []
         : ["--ro-bind", runtime.host, runtime.sandbox]),
@@ -240,15 +261,112 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
         : `${runtime.sandbox}/bin/${request.spec.executable}`,
       ...request.spec.arguments,
     ];
-    return this.#spawnBounded(
-      executionId,
-      request.spec,
-      isolation,
-      args,
-      signal,
-      request.onOutput,
-      started,
-    );
+    try {
+      const receipt = await this.#spawnBounded(
+        executionId,
+        request.spec,
+        isolation,
+        args,
+        signal,
+        request.onOutput,
+        started,
+      );
+      const [sandboxChanges, afterHost] = await Promise.all([
+        this.#scanUpper(upper),
+        this.#snapshotHost(),
+      ]);
+      const hostChanges = this.#compareSnapshots(beforeHost, afterHost);
+      return Object.freeze({
+        ...receipt,
+        workspaceChanges: Object.freeze([...sandboxChanges, ...hostChanges]),
+      });
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+
+  async #snapshotHost(): Promise<Map<string, string>> {
+    const snapshot = new Map<string, string>();
+    const visit = async (directory: string): Promise<void> => {
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        const absolute = join(directory, entry.name);
+        const path = relative(this.#root, absolute).replaceAll("\\", "/");
+        if (
+          path === ".git" ||
+          path.startsWith(".git/") ||
+          path === ".ai-code-assistant" ||
+          path.startsWith(".ai-code-assistant/") ||
+          path === "node_modules" ||
+          path.startsWith("node_modules/")
+        )
+          continue;
+        if (entry.isDirectory()) await visit(absolute);
+        else if (entry.isFile()) {
+          const metadata = await stat(absolute);
+          snapshot.set(
+            path,
+            metadata.size <= 1_048_576
+              ? createHash("sha256")
+                  .update(await readFile(absolute))
+                  .digest("hex")
+              : `${metadata.size}:${metadata.mtimeMs}`,
+          );
+        } else snapshot.set(path, `special:${entry.name}`);
+      }
+    };
+    await visit(this.#root);
+    return snapshot;
+  }
+
+  #compareSnapshots(
+    before: ReadonlyMap<string, string>,
+    after: ReadonlyMap<string, string>,
+  ): CommandWorkspaceChange[] {
+    const paths = new Set([...before.keys(), ...after.keys()]);
+    return [...paths].sort().flatMap((path): CommandWorkspaceChange[] => {
+      if (!before.has(path)) return [{ path, kind: "created", scope: "host" }];
+      if (!after.has(path)) return [{ path, kind: "deleted", scope: "host" }];
+      if (before.get(path) !== after.get(path))
+        return [{ path, kind: "modified", scope: "host" }];
+      return [];
+    });
+  }
+
+  async #scanUpper(upper: string): Promise<CommandWorkspaceChange[]> {
+    const changes: CommandWorkspaceChange[] = [];
+    const visit = async (directory: string): Promise<void> => {
+      for (const name of await readdir(directory)) {
+        const absolute = join(directory, name);
+        const path = relative(upper, absolute).replaceAll("\\", "/");
+        const metadata = await lstat(absolute);
+        if (metadata.isDirectory()) {
+          await visit(absolute);
+          continue;
+        }
+        if (metadata.isCharacterDevice()) {
+          changes.push({ path, kind: "deleted", scope: "sandbox" });
+          continue;
+        }
+        let kind: CommandWorkspaceChange["kind"] = "created";
+        const hostPath = join(this.#root, ...path.split("/"));
+        try {
+          const hostMetadata = await lstat(hostPath);
+          kind = "modified";
+          if (metadata.isFile() && hostMetadata.isFile()) {
+            const [inside, outside] = await Promise.all([
+              readFile(absolute),
+              readFile(hostPath),
+            ]);
+            if (inside.equals(outside)) continue;
+          }
+        } catch {
+          // A missing host path is a sandbox-created resource.
+        }
+        changes.push({ path, kind, scope: "sandbox" });
+      }
+    };
+    await visit(upper);
+    return changes.sort((left, right) => left.path.localeCompare(right.path));
   }
 
   async cancel(
@@ -463,6 +581,7 @@ export class LocalExecutorAdapter implements ExecutorAdapter {
               truncated: omittedBytes > 0,
             }),
             isolation,
+            workspaceChanges: Object.freeze([]),
           }),
         );
       });
