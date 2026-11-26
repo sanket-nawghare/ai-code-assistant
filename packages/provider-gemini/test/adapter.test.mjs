@@ -186,6 +186,63 @@ test("retries bounded transient failures before streaming", async () => {
   assert.deepEqual(provider.diagnostics(), { attempts: 3, retries: 2 });
 });
 
+test("honors rate-limit retry advice within the retry budget", async () => {
+  let attempts = 0;
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    maxRetries: 1,
+    retryBaseMs: 0,
+    fetch: async () => {
+      attempts += 1;
+      if (attempts === 1)
+        return new Response(null, {
+          status: 429,
+          headers: { "retry-after": "0" },
+        });
+      return streamResponse([
+        'data: {"event_type":"interaction.completed","interaction":{}}\n\n',
+      ]);
+    },
+  });
+  assert.deepEqual(await collect(provider), [{ type: "completed" }]);
+  assert.deepEqual(provider.diagnostics(), { attempts: 2, retries: 1 });
+});
+
+test("maps a mid-stream disconnect without replaying the request", async () => {
+  let attempts = 0;
+  const encoder = new TextEncoder();
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    maxRetries: 2,
+    retryBaseMs: 0,
+    fetch: async () => {
+      attempts += 1;
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                'data: {"event_type":"step.delta","delta":{"type":"text","text":"partial"}}\n\n',
+              ),
+            );
+            controller.error(new Error("private upstream details"));
+          },
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  await assert.rejects(
+    () => collect(provider),
+    (error) => {
+      assert.equal(error.code, "PROVIDER_UNAVAILABLE");
+      assert.doesNotMatch(error.message, /private upstream/);
+      return true;
+    },
+  );
+  assert.equal(attempts, 1);
+});
+
 test("does not retry authentication or stream failures", async () => {
   let authenticationAttempts = 0;
   const authentication = new GeminiProvider({

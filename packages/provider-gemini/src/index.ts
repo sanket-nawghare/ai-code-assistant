@@ -246,7 +246,7 @@ async function* parseSse(
 ): AsyncGenerator<GeminiEvent> {
   const decoder = new TextDecoder();
   let buffer = "";
-  for await (const chunk of body) {
+  for await (const chunk of guardedResponseBody(body)) {
     buffer += decoder.decode(chunk, { stream: true });
     let match = buffer.match(/\r?\n\r?\n/);
     while (match?.index !== undefined) {
@@ -287,6 +287,21 @@ async function* parseSse(
         );
       }
     }
+  }
+}
+
+async function* guardedResponseBody(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<Uint8Array> {
+  try {
+    for await (const chunk of body) yield chunk;
+  } catch (error) {
+    if (error instanceof SdkError) throw error;
+    throw new SdkError(
+      "PROVIDER_UNAVAILABLE",
+      "Gemini response stream disconnected.",
+      { retryable: true },
+    );
   }
 }
 
