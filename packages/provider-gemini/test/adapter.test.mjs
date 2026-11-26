@@ -143,6 +143,30 @@ test("rejects output limits above the reviewed model maximum", () => {
   );
 });
 
+test("supports explicit bounded thinking levels", async () => {
+  let body;
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    thinkingLevel: "minimal",
+    fetch: async (_url, init) => {
+      body = JSON.parse(init.body);
+      return streamResponse([
+        'data: {"event_type":"interaction.completed","interaction":{}}\n\n',
+      ]);
+    },
+  });
+  await collect(provider);
+  assert.equal(body.generation_config.thinking_level, "minimal");
+  assert.throws(
+    () =>
+      new GeminiProvider({
+        apiKey: "test-secret",
+        thinkingLevel: "unsupported",
+      }),
+    { code: "INVALID_CONFIGURATION" },
+  );
+});
+
 test("retries bounded transient failures before streaming", async () => {
   let attempts = 0;
   const provider = new GeminiProvider({
