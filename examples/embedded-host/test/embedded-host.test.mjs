@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { runEmbeddedExample } from "@ai-code-assistant/example-embedded-host";
+import {
+  runEditorSnapshotExample,
+  runEmbeddedExample,
+} from "@ai-code-assistant/example-embedded-host";
 
 test("embedded host drives public API with an asynchronous approval", async () => {
   let approvalWasAsync = false;
@@ -31,4 +34,26 @@ test("embedded host propagates an asynchronous denial", async () => {
   });
   assert.equal(outcome.result.status, "denied");
   assert.equal(outcome.result.error?.code, "APPROVAL_DENIED");
+});
+
+test("editor host previews an unsaved versioned snapshot asynchronously", async () => {
+  const outcome = await runEditorSnapshotExample(async (request) => {
+    assert.equal(request.kind, "change.apply");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    return { decision: "approve_once" };
+  });
+  const proposal = outcome.events.find(
+    (event) => event.type === "patch.proposed",
+  );
+  assert.ok(proposal);
+  assert.equal(
+    proposal.payload.proposal.operations[0].baseVersion.value,
+    "editor-document-version-7",
+  );
+  assert.match(
+    proposal.payload.proposal.diffs[0].unified,
+    /\+export const value = 2/,
+  );
+  assert.equal(outcome.result.changes[0].status, "proposed");
+  assert.equal(outcome.result.status, "completed");
 });

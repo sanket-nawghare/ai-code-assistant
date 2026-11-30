@@ -20,3 +20,5 @@ execution-based validation is explicitly `not-run` in this phase.
 See the repository's `docs/sdk-guide.md` and executable `examples/embedded-host`
 for construction, lifecycle, events, asynchronous approvals, cancellation,
 typed errors, custom adapters, ownership, and disposal.
+The same example exports `runEditorSnapshotExample`, which passes an unsaved,
+versioned open-document snapshot and resolves proposal approval asynchronously.
