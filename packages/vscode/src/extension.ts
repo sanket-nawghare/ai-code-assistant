@@ -13,8 +13,13 @@ class ExtensionRuntime implements vscode.Disposable {
   readonly #output = vscode.window.createOutputChannel("AI Code Assistant", {
     log: true,
   });
+  readonly #status = vscode.window.createStatusBarItem(
+    vscode.StatusBarAlignment.Left,
+    90,
+  );
   readonly #disposables: vscode.Disposable[] = [];
   #disposed = false;
+  #cancelActive: (() => Promise<void>) | undefined;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.#credentials = new CredentialVault(context.secrets);
@@ -28,15 +33,25 @@ class ExtensionRuntime implements vscode.Disposable {
     register("aiCodeAssistant.previewEdit", () => this.#prepareRun("preview"));
     register("aiCodeAssistant.applyEdit", () => this.#prepareRun("apply"));
     register("aiCodeAssistant.validate", () => this.#prepareRun("validate"));
-    register("aiCodeAssistant.cancel", () =>
-      vscode.window.showInformationMessage("There is no active assistant run."),
-    );
+    register("aiCodeAssistant.cancel", async () => {
+      if (this.#cancelActive) await this.#cancelActive();
+      else
+        await vscode.window.showInformationMessage(
+          "There is no active assistant run.",
+        );
+    });
     register("aiCodeAssistant.setApiKey", () => this.#setApiKey());
     register("aiCodeAssistant.clearApiKey", async () => {
       await this.#credentials.deleteGeminiApiKey();
       await vscode.window.showInformationMessage("Gemini API key removed.");
     });
     this.#disposables.push(this.#output);
+    this.#status.name = "AI Code Assistant";
+    this.#status.text = "$(sparkle) AI Assistant: Ready";
+    this.#status.command = "aiCodeAssistant.ask";
+    this.#status.tooltip = "Ask about the selected workspace";
+    this.#status.show();
+    this.#disposables.push(this.#status);
   }
 
   async #prepareRun(
