@@ -1,5 +1,5 @@
 {
-  "name": "@ai-code-assistant/vscode",
+  "name": "ai-code-assistant-vscode",
   "displayName": "AI Code Assistant",
   "description": "Reviewed repository assistance using the public AI Code Assistant SDK.",
   "version": "0.1.0",
