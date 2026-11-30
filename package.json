@@ -14,10 +14,12 @@
     "check": "npm run format:check && npm run lint && npm run architecture:check && npm run typecheck && npm test && npm run build && npm run exports:check && npm run extension:bundle",
     "exports:check": "node scripts/check-package-exports.mjs",
     "extension:bundle": "node scripts/build-vscode-extension.mjs",
+    "extension:package": "npm run extension:bundle && node scripts/package-vscode-extension.mjs",
     "format": "biome format --write packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
     "format:check": "biome format packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
     "lint": "biome lint packages examples scripts tests spikes",
     "release:internal": "npm run check && npm run artifacts:verify && node scripts/build-internal-release.mjs",
+    "release:editor-beta": "npm run check && node scripts/build-editor-beta.mjs",
     "test": "npm run build --silent && node --test",
     "typecheck": "tsc --project tsconfig.check.json --pretty false"
   },

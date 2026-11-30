@@ -16,6 +16,7 @@ import { buildEditorContextHints } from "./context-hints.js";
 import { showProposalDiffs } from "./editor-edits.js";
 import { EditorWorkspaceAdapter } from "./editor-workspace.js";
 import { presentRun } from "./presentation.js";
+import { RunLifecycle } from "./run-lifecycle.js";
 import { openSavedFileExecutor } from "./validation-policy.js";
 import { VsCodeEditorBridge } from "./vscode-bridge.js";
 
@@ -31,8 +32,8 @@ class ExtensionRuntime implements vscode.Disposable {
     90,
   );
   readonly #disposables: vscode.Disposable[] = [];
+  readonly #runs = new RunLifecycle();
   #disposed = false;
-  #cancelActive: (() => Promise<void>) | undefined;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.#credentials = new CredentialVault(context.secrets);
@@ -47,7 +48,7 @@ class ExtensionRuntime implements vscode.Disposable {
     register("aiCodeAssistant.applyEdit", () => this.#prepareRun("apply"));
     register("aiCodeAssistant.validate", () => this.#prepareRun("validate"));
     register("aiCodeAssistant.cancel", async () => {
-      if (this.#cancelActive) await this.#cancelActive();
+      if (await this.#runs.cancel()) return;
       else
         await vscode.window.showInformationMessage(
           "There is no active assistant run.",
@@ -100,7 +101,7 @@ class ExtensionRuntime implements vscode.Disposable {
       if (choice === "Set API Key") await this.#setApiKey();
       return;
     }
-    if (this.#cancelActive) {
+    if (this.#runs.active) {
       await vscode.window.showWarningMessage(
         "An assistant run is already active.",
       );
@@ -126,6 +127,7 @@ class ExtensionRuntime implements vscode.Disposable {
       | Awaited<ReturnType<ReturnType<typeof createAssistant>["createSession"]>>
       | undefined;
     let assistant: ReturnType<typeof createAssistant> | undefined;
+    let releaseRun: (() => void) | undefined;
     try {
       const local = await openLocalWorkspace({ root: folder.uri.fsPath });
       const workspace = new EditorWorkspaceAdapter(
@@ -215,7 +217,7 @@ class ExtensionRuntime implements vscode.Disposable {
         ...(mode === "apply" ? { editing: { mode: "apply" as const } } : {}),
         ...(mode === "validate" ? { execution: {} } : {}),
       });
-      this.#cancelActive = () => run.cancel("Cancelled from VS Code");
+      releaseRun = this.#runs.begin((reason) => run.cancel(reason));
       this.#output.clear();
       this.#output.show(true);
       await presentRun(run, {
@@ -258,7 +260,7 @@ class ExtensionRuntime implements vscode.Disposable {
       this.#output.show(true);
       await vscode.window.showErrorMessage(`AI Code Assistant: ${message}`);
     } finally {
-      this.#cancelActive = undefined;
+      releaseRun?.();
       await session?.close().catch(() => undefined);
       await assistant?.dispose().catch(() => undefined);
       bridge.dispose();
@@ -298,7 +300,13 @@ class ExtensionRuntime implements vscode.Disposable {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    void this.#runs.dispose();
     for (const disposable of this.#disposables.reverse()) disposable.dispose();
+  }
+
+  async shutdown(): Promise<void> {
+    await this.#runs.dispose();
+    this.dispose();
   }
 }
 
@@ -317,7 +325,7 @@ export function activate(context: vscode.ExtensionContext): {
   };
 }
 
-export function deactivate(): void {
-  runtime?.dispose();
+export async function deactivate(): Promise<void> {
+  await runtime?.shutdown();
   runtime = undefined;
 }
