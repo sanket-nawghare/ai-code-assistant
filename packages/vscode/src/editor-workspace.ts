@@ -243,7 +243,31 @@ export class EditorWorkspaceAdapter implements WorkspaceAdapter {
         );
       }
     }
-    if (!(await this.edits.apply(request.proposal))) {
+    const accepted = await this.edits.apply(request.proposal);
+    const receipts = [];
+    for (const operation of request.proposal.operations) {
+      const inspected = await this.inspectChange({
+        resource: operation.resource,
+      });
+      const matches =
+        operation.kind === "delete"
+          ? !inspected.exists
+          : inspected.exists && inspected.content === operation.content;
+      if (!matches) continue;
+      receipts.push({
+        schemaVersion: 1 as const,
+        kind: operation.kind,
+        resource: operation.resource,
+        status: "applied" as const,
+        ...(operation.kind === "create"
+          ? {}
+          : { beforeVersion: operation.baseVersion }),
+        ...(inspected.version === undefined
+          ? {}
+          : { afterVersion: inspected.version }),
+      });
+    }
+    if (receipts.length === 0 && !accepted) {
       throw new SdkError(
         "CHANGE_CONFLICT",
         "VS Code rejected the reviewed workspace edit.",
@@ -254,22 +278,11 @@ export class EditorWorkspaceAdapter implements WorkspaceAdapter {
       schemaVersion: 1,
       proposalId: request.proposal.id,
       digest: request.proposal.digest,
-      status: "applied",
-      operations: request.proposal.operations.map((operation) => {
-        const after = this.buffers.get(operation.resource.path);
-        return {
-          schemaVersion: 1,
-          kind: operation.kind,
-          resource: operation.resource,
-          status: "applied",
-          ...(operation.kind === "create"
-            ? {}
-            : { beforeVersion: operation.baseVersion }),
-          ...(operation.kind === "delete" || after === undefined
-            ? {}
-            : { afterVersion: editorFileVersion(after) }),
-        };
-      }),
+      status:
+        receipts.length === request.proposal.operations.length
+          ? "applied"
+          : "partial",
+      operations: receipts,
     };
   }
 

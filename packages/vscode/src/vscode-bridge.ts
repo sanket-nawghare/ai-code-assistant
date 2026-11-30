@@ -1,5 +1,6 @@
 import { relative, sep } from "node:path";
-import type { ChangeProposal } from "@ai-code-assistant/core";
+import { createHash } from "node:crypto";
+import { SdkError, type ChangeProposal } from "@ai-code-assistant/core";
 import * as vscode from "vscode";
 import type { NativeDiffHost } from "./editor-edits.js";
 import type {
@@ -59,6 +60,25 @@ export class VsCodeEditorBridge
     const edit = new vscode.WorkspaceEdit();
     for (const operation of proposal.operations) {
       const uri = vscode.Uri.joinPath(this.folder.uri, operation.resource.path);
+      const openDocument = vscode.workspace.textDocuments.find(
+        (candidate) => candidate.uri.toString() === uri.toString(),
+      );
+      if (operation.kind !== "create") {
+        const document =
+          openDocument ?? (await vscode.workspace.openTextDocument(uri));
+        const bytes = Buffer.from(document.getText(), "utf8");
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        const reviewed = operation.baseVersion.value;
+        if (
+          operation.baseVersion.byteLength !== bytes.byteLength ||
+          (reviewed !== digest && !reviewed.endsWith(`:${digest}`))
+        ) {
+          throw new SdkError(
+            "CHANGE_CONFLICT",
+            `Editor document changed after review: ${operation.resource.path}`,
+          );
+        }
+      }
       if (operation.kind === "create") {
         edit.createFile(uri, { ignoreIfExists: false, overwrite: false });
         edit.insert(uri, new vscode.Position(0, 0), operation.content);
@@ -66,9 +86,7 @@ export class VsCodeEditorBridge
         edit.deleteFile(uri, { ignoreIfNotExists: false, recursive: false });
       } else {
         const document =
-          vscode.workspace.textDocuments.find(
-            (candidate) => candidate.uri.toString() === uri.toString(),
-          ) ?? (await vscode.workspace.openTextDocument(uri));
+          openDocument ?? (await vscode.workspace.openTextDocument(uri));
         const end = document.lineAt(Math.max(0, document.lineCount - 1))
           .rangeIncludingLineBreak.end;
         edit.replace(
