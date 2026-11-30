@@ -14,11 +14,11 @@ Deliverables: packaged SDK/CLI, examples, compatibility policy, release evidence
 
 ## 05.B — Publishable SDK and host examples
 
-- [ ] **P05.B.1:** Define package exports, type declarations, semantic versioning/deprecation policy, and session-schema compatibility/migrations.
-- [ ] **P05.B.2:** Build distributable artifacts and install them into a clean example project without workspace-only dependency assumptions.
-- [ ] **P05.B.3:** Document construction, session lifecycle, events, approvals, cancellation, error handling, custom adapters, and disposal with executable examples.
-- [ ] **P05.B.4:** Provide a minimal embedded host example and an editor-like adapter example that show versioned snapshots and asynchronous approvals.
-- [ ] **P05.B.5:** Document the CLI's commands, configuration precedence, credentials, policy modes, machine-readable output, exit codes, and local data locations.
+- [x] **P05.B.1:** Define package exports, type declarations, semantic versioning/deprecation policy, and session-schema compatibility/migrations.
+- [x] **P05.B.2:** Build distributable artifacts and install them into a clean example project without workspace-only dependency assumptions.
+- [x] **P05.B.3:** Document construction, session lifecycle, events, approvals, cancellation, error handling, custom adapters, and disposal with executable examples.
+- [x] **P05.B.4:** Provide a minimal embedded host example and an editor-like adapter example that show versioned snapshots and asynchronous approvals.
+- [x] **P05.B.5:** Document the CLI's commands, configuration precedence, credentials, policy modes, machine-readable output, exit codes, and local data locations.
 
 ## 05.C — Release and feedback
 
@@ -43,3 +43,7 @@ Deliverables: packaged SDK/CLI, examples, compatibility policy, release evidence
   `phase-05-a4-performance-2026-11-30.md`, and
   `phase-05-a5-release-safety-2026-11-30.md`; 121 deterministic tests pass on
   Node 24 and 26, repository Q&A passes 8/8, and the live gate passes 3/3.
+- 05.B: `evaluation/results/phase-05-b2-packed-install-2026-11-30.md`;
+  all six tarballs install into a clean npm consumer, public imports and the CLI
+  executable load, declarations/exports pass inspection, and 122 tests include
+  the embedded and editor-snapshot host examples.

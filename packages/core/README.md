@@ -16,3 +16,9 @@ per-operation receipts. Recovery runs pass one reconciled recovery reference and
 emit their own write approval before `patch.recovered`. Change results distinguish
 `proposed`, `applied`, `denied`, `conflicted`, `partial`, and `recovered` outcomes;
 execution-based validation is explicitly `not-run` in this phase.
+
+See the repository's `docs/sdk-guide.md` and executable `examples/embedded-host`
+for construction, lifecycle, events, asynchronous approvals, cancellation,
+typed errors, custom adapters, ownership, and disposal.
+The same example exports `runEditorSnapshotExample`, which passes an unsaved,
+versioned open-document snapshot and resolves proposal approval asynchronously.

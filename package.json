@@ -10,6 +10,7 @@
     "benchmark:gate": "node scripts/check-benchmark-budgets.mjs",
     "evaluate:repository-qa": "npm run build --silent && node scripts/evaluate-repository-qa.mjs",
     "architecture:check": "node scripts/check-dependency-boundaries.mjs",
+    "artifacts:verify": "npm run build --silent && node scripts/verify-packed-install.mjs",
     "check": "npm run format:check && npm run lint && npm run architecture:check && npm run typecheck && npm test && npm run build && npm run exports:check",
     "exports:check": "node scripts/check-package-exports.mjs",
     "format": "biome format --write packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
