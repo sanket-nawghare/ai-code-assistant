@@ -1,0 +1,28 @@
+{
+  "name": "@ai-code-assistant/vscode",
+  "displayName": "AI Code Assistant",
+  "description": "Reviewed repository assistance using the public AI Code Assistant SDK.",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "publisher": "ai-code-assistant-internal",
+  "main": "./dist/extension.cjs",
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [],
+  "files": [
+    "dist/extension.cjs",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "dependencies": {
+    "@ai-code-assistant/core": "workspace:^",
+    "@ai-code-assistant/executor-local": "workspace:^",
+    "@ai-code-assistant/provider-gemini": "workspace:^",
+    "@ai-code-assistant/storage-local": "workspace:^"
+  }
+}

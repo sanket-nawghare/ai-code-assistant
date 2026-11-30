@@ -11,8 +11,9 @@
     "evaluate:repository-qa": "npm run build --silent && node scripts/evaluate-repository-qa.mjs",
     "architecture:check": "node scripts/check-dependency-boundaries.mjs",
     "artifacts:verify": "npm run build --silent && node scripts/verify-packed-install.mjs",
-    "check": "npm run format:check && npm run lint && npm run architecture:check && npm run typecheck && npm test && npm run build && npm run exports:check",
+    "check": "npm run format:check && npm run lint && npm run architecture:check && npm run typecheck && npm test && npm run build && npm run exports:check && npm run extension:bundle",
     "exports:check": "node scripts/check-package-exports.mjs",
+    "extension:bundle": "node scripts/build-vscode-extension.mjs",
     "format": "biome format --write packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
     "format:check": "biome format packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
     "lint": "biome lint packages examples scripts tests spikes",
@@ -27,6 +28,9 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.7",
     "@types/node": "24.19.2",
+    "@types/vscode": "1.146.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2"
   }
 }

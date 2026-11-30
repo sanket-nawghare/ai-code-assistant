@@ -7,6 +7,7 @@
     { "path": "./packages/storage-local" },
     { "path": "./packages/provider-gemini" },
     { "path": "./packages/cli" },
+    { "path": "./packages/vscode" },
     { "path": "./examples/embedded-host" }
   ]
 }
