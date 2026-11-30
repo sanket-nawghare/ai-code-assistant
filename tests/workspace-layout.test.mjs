@@ -8,7 +8,7 @@ async function readJson(relativePath) {
   return JSON.parse(await readFile(new URL(relativePath, rootUrl), "utf8"));
 }
 
-test("workspace declares only the Phase 01 bootstrap packages", async () => {
+test("workspace declares the released packages and VS Code host", async () => {
   const workspace = await readFile(
     new URL("pnpm-workspace.yaml", rootUrl),
     "utf8",
@@ -35,6 +35,7 @@ test("workspace declares only the Phase 01 bootstrap packages", async () => {
     ],
     ["packages/storage-local/package.json", "@ai-code-assistant/storage-local"],
     ["packages/cli/package.json", "@ai-code-assistant/cli"],
+    ["packages/vscode/package.json", "ai-code-assistant-vscode"],
     [
       "examples/embedded-host/package.json",
       "@ai-code-assistant/example-embedded-host",
@@ -47,7 +48,11 @@ test("workspace declares only the Phase 01 bootstrap packages", async () => {
     assert.equal(manifest.version, "0.1.0");
     assert.equal(manifest.private, true);
     assert.equal(manifest.type, "module");
-    assert.equal(manifest.engines.node, ">=24 <27");
+    if (manifestPath === "packages/vscode/package.json") {
+      assert.equal(manifest.engines.vscode, "^1.146.0");
+    } else {
+      assert.equal(manifest.engines.node, ">=24 <27");
+    }
   }
 });
 

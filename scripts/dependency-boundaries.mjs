@@ -108,6 +108,16 @@ export async function loadBoundaryInputs(rootUrl) {
       ],
     },
     {
+      directory: "packages/vscode/",
+      allowedWorkspaceDependencies: [
+        "@ai-code-assistant/core",
+        "@ai-code-assistant/executor-local",
+        "@ai-code-assistant/provider-gemini",
+        "@ai-code-assistant/storage-local",
+        "@ai-code-assistant/workspace-local",
+      ],
+    },
+    {
       directory: "examples/embedded-host/",
       allowedWorkspaceDependencies: ["@ai-code-assistant/core"],
     },

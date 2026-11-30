@@ -1,0 +1,118 @@
+{
+  "name": "ai-code-assistant-vscode",
+  "displayName": "AI Code Assistant",
+  "description": "Reviewed repository assistance using the public AI Code Assistant SDK.",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "publisher": "ai-code-assistant-internal",
+  "main": "./dist/extension.cjs",
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Commands remain available to explain that repository access, model requests, edits, and execution are disabled until the workspace is trusted."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "The beta requires file-backed documents and version-checked native workspace edits."
+    }
+  },
+  "activationEvents": [
+    "onCommand:aiCodeAssistant.ask",
+    "onCommand:aiCodeAssistant.previewEdit",
+    "onCommand:aiCodeAssistant.applyEdit",
+    "onCommand:aiCodeAssistant.validate",
+    "onCommand:aiCodeAssistant.cancel",
+    "onCommand:aiCodeAssistant.setApiKey",
+    "onCommand:aiCodeAssistant.clearApiKey"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiCodeAssistant.ask",
+        "title": "AI Code Assistant: Ask About Workspace"
+      },
+      {
+        "command": "aiCodeAssistant.previewEdit",
+        "title": "AI Code Assistant: Preview Edit"
+      },
+      {
+        "command": "aiCodeAssistant.applyEdit",
+        "title": "AI Code Assistant: Apply Reviewed Edit"
+      },
+      {
+        "command": "aiCodeAssistant.validate",
+        "title": "AI Code Assistant: Validate Workspace"
+      },
+      {
+        "command": "aiCodeAssistant.cancel",
+        "title": "AI Code Assistant: Cancel Active Run"
+      },
+      {
+        "command": "aiCodeAssistant.setApiKey",
+        "title": "AI Code Assistant: Set Gemini API Key"
+      },
+      {
+        "command": "aiCodeAssistant.clearApiKey",
+        "title": "AI Code Assistant: Clear Gemini API Key"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "aiCodeAssistant.ask",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a",
+        "when": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "aiCodeAssistant.cancel",
+        "key": "ctrl+alt+escape",
+        "mac": "cmd+alt+escape"
+      }
+    ],
+    "configuration": {
+      "title": "AI Code Assistant",
+      "properties": {
+        "aiCodeAssistant.provider": {
+          "type": "string",
+          "enum": [
+            "gemini"
+          ],
+          "default": "gemini",
+          "scope": "window",
+          "description": "Installed provider wrapper. Credentials stay in VS Code Secret Storage."
+        },
+        "aiCodeAssistant.model": {
+          "type": "string",
+          "default": "gemini-3.5-flash-lite",
+          "scope": "window",
+          "description": "Provider model identifier."
+        },
+        "aiCodeAssistant.persistSessions": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Persist redacted session metadata under extension storage."
+        }
+      }
+    }
+  },
+  "files": [
+    "dist/extension.cjs",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "dependencies": {
+    "@ai-code-assistant/core": "workspace:^",
+    "@ai-code-assistant/executor-local": "workspace:^",
+    "@ai-code-assistant/provider-gemini": "workspace:^",
+    "@ai-code-assistant/storage-local": "workspace:^",
+    "@ai-code-assistant/workspace-local": "workspace:^"
+  }
+}
