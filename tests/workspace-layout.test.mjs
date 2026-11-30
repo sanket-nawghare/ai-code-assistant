@@ -35,7 +35,7 @@ test("workspace declares the released packages and VS Code host", async () => {
     ],
     ["packages/storage-local/package.json", "@ai-code-assistant/storage-local"],
     ["packages/cli/package.json", "@ai-code-assistant/cli"],
-    ["packages/vscode/package.json", "@ai-code-assistant/vscode"],
+    ["packages/vscode/package.json", "ai-code-assistant-vscode"],
     [
       "examples/embedded-host/package.json",
       "@ai-code-assistant/example-embedded-host",
