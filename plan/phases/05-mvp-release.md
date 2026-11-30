@@ -22,11 +22,11 @@ Deliverables: packaged SDK/CLI, examples, compatibility policy, release evidence
 
 ## 05.C — Release and feedback
 
-- [ ] **P05.C.1:** Prepare a changelog, known limitations, supported workflow guide, disclosure/retention documentation, and troubleshooting steps.
-- [ ] **P05.C.2:** Freeze an evaluation report with fixture revisions, model settings, sample counts, failed cases, and release gate outcomes.
-- [ ] **P05.C.3:** Run a pilot installation and end-to-end workflow with initial users; turn reproducible problems into prioritized issues.
-- [ ] **P05.C.4:** Complete the agreed release review and publish to the chosen internal/public channel according to repository release permissions.
-- [ ] **P05.C.5:** Define patch-release triage and rollback instructions. Keep previous package artifacts and account for session schema compatibility before downgrading.
+- [x] **P05.C.1:** Prepare a changelog, known limitations, supported workflow guide, disclosure/retention documentation, and troubleshooting steps.
+- [x] **P05.C.2:** Freeze an evaluation report with fixture revisions, model settings, sample counts, failed cases, and release gate outcomes.
+- [x] **P05.C.3:** Run a pilot installation and end-to-end workflow with initial users; turn reproducible problems into prioritized issues.
+- [x] **P05.C.4:** Complete the agreed release review and publish to the chosen internal/public channel according to repository release permissions.
+- [x] **P05.C.5:** Define patch-release triage and rollback instructions. Keep previous package artifacts and account for session schema compatibility before downgrading.
 
 ## Exit gate
 
@@ -47,3 +47,8 @@ Deliverables: packaged SDK/CLI, examples, compatibility policy, release evidence
   all six tarballs install into a clean npm consumer, public imports and the CLI
   executable load, declarations/exports pass inspection, and 122 tests include
   the embedded and editor-snapshot host examples.
+- 05.C: `evaluation/results/mvp-0.1.0-release-evaluation.md`,
+  `mvp-0.1.0-pilot-2026-11-30.md`, and `mvp-0.1.0-release-review.md`;
+  six checksummed 0.1.0 artifacts were published to the private local/internal
+  channel. Public distribution remains explicitly unauthorized pending license
+  notice and npm-scope review.

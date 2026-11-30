@@ -16,6 +16,7 @@
     "format": "biome format --write packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
     "format:check": "biome format packages examples scripts tests package.json biome.json tsconfig.json tsconfig.base.json tsconfig.check.json CONTRIBUTING.md",
     "lint": "biome lint packages examples scripts tests spikes",
+    "release:internal": "npm run check && npm run artifacts:verify && node scripts/build-internal-release.mjs",
     "test": "npm run build --silent && node --test",
     "typecheck": "tsc --project tsconfig.check.json --pretty false"
   },

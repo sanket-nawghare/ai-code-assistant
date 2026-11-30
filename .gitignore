@@ -12,3 +12,4 @@ coverage/
 .pnpm-store/
 *.log
 .DS_Store
+.release/
