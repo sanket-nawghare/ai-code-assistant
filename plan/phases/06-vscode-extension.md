@@ -6,10 +6,10 @@ Deliverables: extension package, editor workspace adapter, native review/approva
 
 ## 06.A — Build the host shell
 
-- [ ] **P06.A.1:** Create the extension package using the chosen supported VS Code API/runtime baseline and public SDK imports.
-- [ ] **P06.A.2:** Wire activation, disposal, workspace selection, commands, settings, and host-managed credential access.
-- [ ] **P06.A.3:** Present streamed messages, tool progress, references, cancellation, and terminal results in an appropriate editor view.
-- [ ] **P06.A.4:** Respect workspace trust. Declare supported local, remote, virtual, and multi-root cases; disable unsupported capabilities explicitly.
+- [x] **P06.A.1:** Create the extension package using the chosen supported VS Code API/runtime baseline and public SDK imports.
+- [x] **P06.A.2:** Wire activation, disposal, workspace selection, commands, settings, and host-managed credential access.
+- [x] **P06.A.3:** Present streamed messages, tool progress, references, cancellation, and terminal results in an appropriate editor view.
+- [x] **P06.A.4:** Respect workspace trust. Declare supported local, remote, virtual, and multi-root cases; disable unsupported capabilities explicitly.
 
 ## 06.B — Integrate editor context and edits
 
@@ -34,3 +34,10 @@ Deliverables: extension package, editor workspace adapter, native review/approva
 - The extension can be unloaded or cancelled without leaving active runs or tracked command processes.
 
 Inline completion, code lenses, and advanced refactoring UI are separate follow-up proposals, not requirements for this phase.
+
+## Verification evidence
+
+- 06.A: VS Code 1.146 desktop/workspace baseline, esbuild bundle, public SDK
+  boundary checks, activation/disposal and Secret Storage tests, streamed-run
+  presentation tests, and local/remote/multi-root/restricted/virtual capability
+  tests pass within the 128-test workspace suite.
