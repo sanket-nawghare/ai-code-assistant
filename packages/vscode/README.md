@@ -20,3 +20,12 @@ extensions are not supported.
   file is read or sent to a provider and no edit/command is enabled.
 - Virtual workspaces and browser/web extension hosts: unsupported and disabled
   explicitly.
+
+## Validation and unsaved files
+
+Validation uses the existing local executor contract and Bubblewrap isolation.
+It runs against saved files on disk; the command sandbox does not automatically
+materialize unsaved editor buffers. If any workspace buffer is dirty, validation
+is disabled with the affected paths and an instruction to save or close them.
+Command preview, approval, bounded output, cancellation, and receipts retain the
+same core semantics as the CLI.

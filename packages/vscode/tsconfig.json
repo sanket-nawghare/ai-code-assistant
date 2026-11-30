@@ -11,6 +11,7 @@
     { "path": "../core" },
     { "path": "../executor-local" },
     { "path": "../provider-gemini" },
-    { "path": "../storage-local" }
+    { "path": "../storage-local" },
+    { "path": "../workspace-local" }
   ]
 }

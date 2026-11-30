@@ -114,6 +114,7 @@ export async function loadBoundaryInputs(rootUrl) {
         "@ai-code-assistant/executor-local",
         "@ai-code-assistant/provider-gemini",
         "@ai-code-assistant/storage-local",
+        "@ai-code-assistant/workspace-local",
       ],
     },
     {
