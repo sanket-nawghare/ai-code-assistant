@@ -63,6 +63,19 @@
         "title": "AI Code Assistant: Clear Gemini API Key"
       }
     ],
+    "keybindings": [
+      {
+        "command": "aiCodeAssistant.ask",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a",
+        "when": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "aiCodeAssistant.cancel",
+        "key": "ctrl+alt+escape",
+        "mac": "cmd+alt+escape"
+      }
+    ],
     "configuration": {
       "title": "AI Code Assistant",
       "properties": {
