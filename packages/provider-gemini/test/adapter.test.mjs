@@ -143,6 +143,30 @@ test("rejects output limits above the reviewed model maximum", () => {
   );
 });
 
+test("supports explicit bounded thinking levels", async () => {
+  let body;
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    thinkingLevel: "minimal",
+    fetch: async (_url, init) => {
+      body = JSON.parse(init.body);
+      return streamResponse([
+        'data: {"event_type":"interaction.completed","interaction":{}}\n\n',
+      ]);
+    },
+  });
+  await collect(provider);
+  assert.equal(body.generation_config.thinking_level, "minimal");
+  assert.throws(
+    () =>
+      new GeminiProvider({
+        apiKey: "test-secret",
+        thinkingLevel: "unsupported",
+      }),
+    { code: "INVALID_CONFIGURATION" },
+  );
+});
+
 test("retries bounded transient failures before streaming", async () => {
   let attempts = 0;
   const provider = new GeminiProvider({
@@ -160,6 +184,63 @@ test("retries bounded transient failures before streaming", async () => {
   assert.deepEqual(await collect(provider), [{ type: "completed" }]);
   assert.equal(attempts, 3);
   assert.deepEqual(provider.diagnostics(), { attempts: 3, retries: 2 });
+});
+
+test("honors rate-limit retry advice within the retry budget", async () => {
+  let attempts = 0;
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    maxRetries: 1,
+    retryBaseMs: 0,
+    fetch: async () => {
+      attempts += 1;
+      if (attempts === 1)
+        return new Response(null, {
+          status: 429,
+          headers: { "retry-after": "0" },
+        });
+      return streamResponse([
+        'data: {"event_type":"interaction.completed","interaction":{}}\n\n',
+      ]);
+    },
+  });
+  assert.deepEqual(await collect(provider), [{ type: "completed" }]);
+  assert.deepEqual(provider.diagnostics(), { attempts: 2, retries: 1 });
+});
+
+test("maps a mid-stream disconnect without replaying the request", async () => {
+  let attempts = 0;
+  const encoder = new TextEncoder();
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    maxRetries: 2,
+    retryBaseMs: 0,
+    fetch: async () => {
+      attempts += 1;
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                'data: {"event_type":"step.delta","delta":{"type":"text","text":"partial"}}\n\n',
+              ),
+            );
+            controller.error(new Error("private upstream details"));
+          },
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  await assert.rejects(
+    () => collect(provider),
+    (error) => {
+      assert.equal(error.code, "PROVIDER_UNAVAILABLE");
+      assert.doesNotMatch(error.message, /private upstream/);
+      return true;
+    },
+  );
+  assert.equal(attempts, 1);
 });
 
 test("does not retry authentication or stream failures", async () => {

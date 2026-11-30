@@ -96,6 +96,7 @@ test("repairs only a truncated final append and rejects checksum corruption", as
     recordCount: 1,
     lastSequence: 1,
     repaired: true,
+    orphaned: true,
   });
 
   const valid = await readFile(path, "utf8");
@@ -121,4 +122,27 @@ test("enforces one writer per configured directory", async (t) => {
   await first.dispose();
   const reopened = await openLocalSessionStore({ directory });
   await reopened.dispose();
+});
+
+test("reclaims a stale writer lock and reports an orphaned session", async (t) => {
+  const directory = await fixture(t);
+  await writeFile(join(directory, ".writer.lock"), "999999999\n", {
+    mode: 0o600,
+  });
+  const store = await openLocalSessionStore({ directory });
+  await store.append(record(1));
+  assert.deepEqual(await store.reconcile({ sessionId: "session-1" }), {
+    schemaVersion: 1,
+    sessionId: "session-1",
+    recordCount: 1,
+    lastSequence: 1,
+    repaired: false,
+    orphaned: true,
+  });
+  await store.append(record(2));
+  assert.equal(
+    (await store.reconcile({ sessionId: "session-1" })).orphaned,
+    false,
+  );
+  await store.dispose();
 });

@@ -782,6 +782,7 @@ export interface ReconcileReceipt {
   recordCount: number;
   lastSequence: number;
   repaired: boolean;
+  orphaned: boolean;
 }
 
 export interface StoreDeleteRequest {

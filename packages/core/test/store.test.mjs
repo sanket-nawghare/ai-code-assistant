@@ -59,6 +59,7 @@ test("ephemeral store appends immutable versioned records in sequence", async ()
     recordCount: 2,
     lastSequence: 2,
     repaired: false,
+    orphaned: false,
   });
   assert.equal(
     (await store.delete({ sessionId: "session-1" })).deletedRecords,

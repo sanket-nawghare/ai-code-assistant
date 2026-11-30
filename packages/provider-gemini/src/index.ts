@@ -20,6 +20,7 @@ export interface GeminiProviderOptions {
   maxRetries?: number;
   retryBaseMs?: number;
   maxOutputTokens?: number;
+  thinkingLevel?: "minimal" | "low" | "medium" | "high";
   fetch?: typeof globalThis.fetch;
 }
 
@@ -87,6 +88,18 @@ function outputTokenLimit(value: number | undefined): number {
       "Gemini maxOutputTokens must be an integer from 1 through 65536.",
     );
   }
+  return candidate;
+}
+
+function thinkingLevel(
+  value: GeminiProviderOptions["thinkingLevel"],
+): "minimal" | "low" | "medium" | "high" {
+  const candidate = value ?? "low";
+  if (!["minimal", "low", "medium", "high"].includes(candidate))
+    throw new SdkError(
+      "INVALID_CONFIGURATION",
+      "Gemini thinkingLevel is unsupported.",
+    );
   return candidate;
 }
 
@@ -233,7 +246,7 @@ async function* parseSse(
 ): AsyncGenerator<GeminiEvent> {
   const decoder = new TextDecoder();
   let buffer = "";
-  for await (const chunk of body) {
+  for await (const chunk of guardedResponseBody(body)) {
     buffer += decoder.decode(chunk, { stream: true });
     let match = buffer.match(/\r?\n\r?\n/);
     while (match?.index !== undefined) {
@@ -277,6 +290,21 @@ async function* parseSse(
   }
 }
 
+async function* guardedResponseBody(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<Uint8Array> {
+  try {
+    for await (const chunk of body) yield chunk;
+  } catch (error) {
+    if (error instanceof SdkError) throw error;
+    throw new SdkError(
+      "PROVIDER_UNAVAILABLE",
+      "Gemini response stream disconnected.",
+      { retryable: true },
+    );
+  }
+}
+
 export class GeminiProvider implements ProviderAdapter {
   readonly kind = GEMINI_PROVIDER_KIND;
   readonly #apiKey: string;
@@ -286,6 +314,7 @@ export class GeminiProvider implements ProviderAdapter {
   readonly #maxRetries: number;
   readonly #retryBaseMs: number;
   readonly #maxOutputTokens: number;
+  readonly #thinkingLevel: "minimal" | "low" | "medium" | "high";
   readonly #fetch: typeof globalThis.fetch;
   #lastDiagnostics: GeminiRequestDiagnostics = { attempts: 0, retries: 0 };
 
@@ -300,6 +329,7 @@ export class GeminiProvider implements ProviderAdapter {
     this.#maxRetries = retryCount(options.maxRetries);
     this.#retryBaseMs = retryDelay(options.retryBaseMs);
     this.#maxOutputTokens = outputTokenLimit(options.maxOutputTokens);
+    this.#thinkingLevel = thinkingLevel(options.thinkingLevel);
     this.#fetch = options.fetch ?? globalThis.fetch;
   }
 
@@ -351,7 +381,7 @@ export class GeminiProvider implements ProviderAdapter {
             store: false,
             generation_config: {
               max_output_tokens: this.#maxOutputTokens,
-              thinking_level: "low",
+              thinking_level: this.#thinkingLevel,
             },
           }),
           signal: requestSignal,

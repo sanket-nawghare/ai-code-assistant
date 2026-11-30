@@ -12,6 +12,8 @@ const SAMPLES = 20;
 const LIVE_SAMPLES = 3;
 const LIVE_PER_RUN_CEILING_USD = 0.02;
 const LIVE_AGGREGATE_CEILING_USD = 0.06;
+const LIVE_EXPECTED_RESPONSE = "FOUNDATION_OK";
+const LIVE_PASS_THRESHOLD = 2;
 const LIVE_MODEL = process.env.GEMINI_BASELINE_MODEL ?? DEFAULT_GEMINI_MODEL;
 const STANDARD_PRICING_PER_MILLION = Object.freeze({
   "gemini-3.5-flash": { input: 1.5, output: 9 },
@@ -305,6 +307,7 @@ async function measureLive(apiKey) {
     maxRetries: 2,
     retryBaseMs: 250,
     maxOutputTokens: 32,
+    thinkingLevel: "minimal",
   });
   const assistant = createAssistant({
     provider,
@@ -326,6 +329,7 @@ async function measureLive(apiKey) {
   let firstUsefulMs;
   let eventBytes = 0;
   let outputBytes = 0;
+  let outputText = "";
   let peakRssBytes = process.memoryUsage.rss();
   const memoryTimer = setInterval(() => {
     peakRssBytes = Math.max(peakRssBytes, process.memoryUsage.rss());
@@ -343,6 +347,7 @@ async function measureLive(apiKey) {
         if (event.type === "message.delta") {
           firstUsefulMs ??= performance.now() - started;
           outputBytes += byteLength(event.payload.text);
+          outputText += event.payload.text;
         }
       }
     })();
@@ -375,6 +380,7 @@ async function measureLive(apiKey) {
       toolCalls: 0,
       ...provider.diagnostics(),
       paidTierEquivalentCostUsd: costUsd,
+      responseMatched: outputText.trim() === LIVE_EXPECTED_RESPONSE,
     };
   } finally {
     clearInterval(memoryTimer);
@@ -397,6 +403,14 @@ async function liveResults() {
   if (aggregateCostUsd > LIVE_AGGREGATE_CEILING_USD) {
     throw new Error("Live samples exceeded the aggregate cost ceiling.");
   }
+  const passedSamples = samples.filter(
+    (sample) => sample.responseMatched,
+  ).length;
+  if (passedSamples < LIVE_PASS_THRESHOLD) {
+    throw new Error(
+      `Live response gate failed: ${passedSamples}/${LIVE_SAMPLES} samples matched.`,
+    );
+  }
   return {
     status: "completed",
     provider: "gemini",
@@ -408,7 +422,7 @@ async function liveResults() {
     },
     settings: {
       storage: false,
-      thinkingLevel: "low",
+      thinkingLevel: "minimal",
       maxOutputTokens: 32,
       maxRetries: 2,
       timeoutMs: 30_000,
@@ -416,6 +430,12 @@ async function liveResults() {
     perRunCostCeilingUsd: LIVE_PER_RUN_CEILING_USD,
     aggregateCostCeilingUsd: LIVE_AGGREGATE_CEILING_USD,
     aggregatePaidTierEquivalentCostUsd: aggregateCostUsd,
+    responseGate: {
+      expected: LIVE_EXPECTED_RESPONSE,
+      passedSamples,
+      requiredSamples: LIVE_PASS_THRESHOLD,
+      totalSamples: LIVE_SAMPLES,
+    },
     medianDurationMs: nearestRank(
       samples.map((sample) => sample.durationMs),
       50,

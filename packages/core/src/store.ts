@@ -99,6 +99,7 @@ export class EphemeralSessionStore implements SessionStore {
       recordCount: records.length,
       lastSequence: records.at(-1)?.sequence ?? 0,
       repaired: false,
+      orphaned: records.length > 0 && records.at(-1)?.type !== "session.closed",
     });
   }
 
