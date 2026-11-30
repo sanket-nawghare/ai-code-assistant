@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import {
   SdkError,
   type WorkspaceAdapter,
+  type ChangeProposal,
+  type WorkspaceApplyChangeRequest,
+  type WorkspaceApplyChangeReceipt,
   type WorkspaceCapabilities,
   type WorkspaceFileVersion,
   type WorkspaceInspectChangeRequest,
@@ -25,6 +28,10 @@ export interface EditorBufferSnapshot {
 export interface EditorBufferHost {
   list(): readonly EditorBufferSnapshot[];
   get(path: string): EditorBufferSnapshot | undefined;
+}
+
+export interface EditorEditHost {
+  apply(proposal: ChangeProposal): Promise<boolean>;
 }
 
 export function editorFileVersion(
@@ -57,12 +64,14 @@ export class EditorWorkspaceAdapter implements WorkspaceAdapter {
     readonly workspaceId: string,
     private readonly delegate: WorkspaceAdapter,
     private readonly buffers: EditorBufferHost,
+    private readonly edits?: EditorEditHost,
   ) {}
 
   async capabilities(workspaceId: string): Promise<WorkspaceCapabilities> {
     this.#requireActive();
     requireWorkspace(workspaceId, this.workspaceId);
-    return this.delegate.capabilities(workspaceId);
+    const capabilities = await this.delegate.capabilities(workspaceId);
+    return { ...capabilities, write: this.edits !== undefined };
   }
 
   async list(request: WorkspaceListRequest = {}): Promise<WorkspaceListResult> {
@@ -197,6 +206,71 @@ export class EditorWorkspaceAdapter implements WorkspaceAdapter {
       );
     }
     return this.delegate.inspectChange(request);
+  }
+
+  async applyChange(
+    request: WorkspaceApplyChangeRequest,
+  ): Promise<WorkspaceApplyChangeReceipt> {
+    this.#requireActive();
+    if (!this.edits) {
+      throw new SdkError(
+        "UNSUPPORTED_CAPABILITY",
+        "Editor writes are unavailable.",
+      );
+    }
+    for (const operation of request.proposal.operations) {
+      const inspected = await this.inspectChange({
+        resource: operation.resource,
+      });
+      if (operation.kind === "create") {
+        if (inspected.exists) {
+          throw new SdkError(
+            "CHANGE_CONFLICT",
+            `Cannot create existing file: ${operation.resource.path}`,
+          );
+        }
+      } else if (
+        !inspected.exists ||
+        inspected.version?.value !== operation.baseVersion.value
+      ) {
+        throw new SdkError(
+          "CHANGE_CONFLICT",
+          `Editor content changed after review: ${operation.resource.path}`,
+          {
+            details: { path: operation.resource.path },
+            userAction: "Review a new proposal.",
+          },
+        );
+      }
+    }
+    if (!(await this.edits.apply(request.proposal))) {
+      throw new SdkError(
+        "CHANGE_CONFLICT",
+        "VS Code rejected the reviewed workspace edit.",
+        { userAction: "Review current buffers and request a new proposal." },
+      );
+    }
+    return {
+      schemaVersion: 1,
+      proposalId: request.proposal.id,
+      digest: request.proposal.digest,
+      status: "applied",
+      operations: request.proposal.operations.map((operation) => {
+        const after = this.buffers.get(operation.resource.path);
+        return {
+          schemaVersion: 1,
+          kind: operation.kind,
+          resource: operation.resource,
+          status: "applied",
+          ...(operation.kind === "create"
+            ? {}
+            : { beforeVersion: operation.baseVersion }),
+          ...(operation.kind === "delete" || after === undefined
+            ? {}
+            : { afterVersion: editorFileVersion(after) }),
+        };
+      }),
+    };
   }
 
   async gitState() {
