@@ -13,6 +13,16 @@
   "extensionKind": [
     "workspace"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Commands remain available to explain that repository access, model requests, edits, and execution are disabled until the workspace is trusted."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "The beta requires file-backed documents and version-checked native workspace edits."
+    }
+  },
   "activationEvents": [
     "onCommand:aiCodeAssistant.ask",
     "onCommand:aiCodeAssistant.previewEdit",

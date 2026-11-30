@@ -5,6 +5,7 @@ import {
   selectWorkspaceFolder,
   type WorkspaceSelectionHost,
 } from "./configuration.js";
+import { evaluateHostCapabilities } from "./capabilities.js";
 
 export const VSCODE_BASELINE = "1.146.0" as const;
 
@@ -21,7 +22,7 @@ class ExtensionRuntime implements vscode.Disposable {
   #disposed = false;
   #cancelActive: (() => Promise<void>) | undefined;
 
-  constructor(private readonly context: vscode.ExtensionContext) {
+  constructor(context: vscode.ExtensionContext) {
     this.#credentials = new CredentialVault(context.secrets);
   }
 
@@ -61,6 +62,20 @@ class ExtensionRuntime implements vscode.Disposable {
     if (!folder) {
       await vscode.window.showWarningMessage(
         "Open or select a workspace folder before starting the assistant.",
+      );
+      return;
+    }
+    const capabilities = evaluateHostCapabilities({
+      trusted: vscode.workspace.isTrusted,
+      scheme: folder.uri.scheme,
+      ...(vscode.env.remoteName === undefined
+        ? {}
+        : { remoteName: vscode.env.remoteName }),
+      workspaceFolderCount: vscode.workspace.workspaceFolders?.length ?? 0,
+    });
+    if (!capabilities.read) {
+      await vscode.window.showWarningMessage(
+        `AI Code Assistant is disabled: ${capabilities.reason}`,
       );
       return;
     }
