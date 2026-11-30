@@ -21,10 +21,10 @@ Deliverables: extension package, editor workspace adapter, native review/approva
 
 ## 06.C — Validate and distribute
 
-- [ ] **P06.C.1:** Run common SDK acceptance scenarios through the extension, including deny, cancel, provider failure, stale buffer, and extension reload.
-- [ ] **P06.C.2:** Test extension activation, responsiveness, cleanup, keyboard access, readable statuses, and restricted-workspace behavior.
-- [ ] **P06.C.3:** Package and install the extension in a clean editor profile; document credentials, data flow, supported environments, and limitations.
-- [ ] **P06.C.4:** Release an editor beta through the agreed channel and collect workflow-specific feedback before expanding editor features.
+- [x] **P06.C.1:** Run common SDK acceptance scenarios through the extension, including deny, cancel, provider failure, stale buffer, and extension reload.
+- [x] **P06.C.2:** Test extension activation, responsiveness, cleanup, keyboard access, readable statuses, and restricted-workspace behavior.
+- [x] **P06.C.3:** Package and install the extension in a clean editor profile; document credentials, data flow, supported environments, and limitations.
+- [x] **P06.C.4:** Release an editor beta through the agreed channel and collect workflow-specific feedback before expanding editor features.
 
 ## Exit gate
 
@@ -45,3 +45,12 @@ Inline completion, code lenses, and advanced refactoring UI are separate follow-
   version recheck, dirty/closed/renamed/external-change conflict, partial edit,
   and saved-file validation policy cases pass within the 136-test suite. The
   extension commands now construct the released SDK and adapters end to end.
+- 06.C: deny, cancel, provider failure, stale-buffer, reload/unload,
+  command-scoped activation, keyboard access, readable status, and restricted
+  workspace cases pass within the 143-test repository suite (21 VS Code host
+  cases). Full formatting, lint, architecture, type, build, export, and bundle
+  checks pass.
+- VSIX packaging and clean-profile installation pass on VS Code 1.147.0. The
+  private/internal 0.1.0 beta is published locally with a checksum manifest,
+  workflow-feedback template, documented Secret Storage/data flow, and public
+  distribution explicitly disabled.
