@@ -13,11 +13,11 @@ Deliverables: extension package, editor workspace adapter, native review/approva
 
 ## 06.B — Integrate editor context and edits
 
-- [ ] **P06.B.1:** Translate active document, selected ranges, diagnostics, and open-buffer snapshots into SDK context hints.
-- [ ] **P06.B.2:** Implement a workspace adapter that reads current unsaved buffers and returns editor document versions.
-- [ ] **P06.B.3:** Render proposed changes in native diff views and apply approved operations through supported editor edit APIs with version checks.
-- [ ] **P06.B.4:** Handle dirty buffers, externally modified files, document closes, renames, and multi-file partial failures without silently overwriting content.
-- [ ] **P06.B.5:** Route command approvals and output through the established executor contract. Define whether validation uses saved files or a materialized snapshot; never claim disk tests validate unsaved buffers automatically.
+- [x] **P06.B.1:** Translate active document, selected ranges, diagnostics, and open-buffer snapshots into SDK context hints.
+- [x] **P06.B.2:** Implement a workspace adapter that reads current unsaved buffers and returns editor document versions.
+- [x] **P06.B.3:** Render proposed changes in native diff views and apply approved operations through supported editor edit APIs with version checks.
+- [x] **P06.B.4:** Handle dirty buffers, externally modified files, document closes, renames, and multi-file partial failures without silently overwriting content.
+- [x] **P06.B.5:** Route command approvals and output through the established executor contract. Define whether validation uses saved files or a materialized snapshot; never claim disk tests validate unsaved buffers automatically.
 
 ## 06.C — Validate and distribute
 
@@ -41,3 +41,7 @@ Inline completion, code lenses, and advanced refactoring UI are separate follow-
   boundary checks, activation/disposal and Secret Storage tests, streamed-run
   presentation tests, and local/remote/multi-root/restricted/virtual capability
   tests pass within the 128-test workspace suite.
+- 06.B: editor context, unsaved-buffer search/read/versioning, native diff,
+  version recheck, dirty/closed/renamed/external-change conflict, partial edit,
+  and saved-file validation policy cases pass within the 136-test suite. The
+  extension commands now construct the released SDK and adapters end to end.
