@@ -2,6 +2,10 @@ packages:
   - packages/*
   - examples/*
 
+allowBuilds:
+  '@vscode/vsce-sign': true
+  esbuild: true
+
 engineStrict: true
 
 minimumReleaseAge: 1440
