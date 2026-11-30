@@ -6,11 +6,11 @@ Deliverables: packaged SDK/CLI, examples, compatibility policy, release evidence
 
 ## 05.A — Reliability and compatibility
 
-- [ ] **P05.A.1:** Run the full deterministic, adversarial, host-parity, and live evaluation suites. Resolve safety gate failures before release.
-- [ ] **P05.A.2:** Exercise rate limits, provider disconnects, malformed model calls, store corruption, interrupted writes, and orphaned-session reconciliation.
-- [ ] **P05.A.3:** Test supported OS/runtime combinations and document omissions. Validate path handling, process cancellation, and packaging on each advertised target.
-- [ ] **P05.A.4:** Measure the agreed latency, memory, context, and usage budgets; address significant regressions using evidence.
-- [ ] **P05.A.5:** Review telemetry, data retention/deletion, redaction, credential handling, and dependency/license compatibility.
+- [x] **P05.A.1:** Run the full deterministic, adversarial, host-parity, and live evaluation suites. Resolve safety gate failures before release.
+- [x] **P05.A.2:** Exercise rate limits, provider disconnects, malformed model calls, store corruption, interrupted writes, and orphaned-session reconciliation.
+- [x] **P05.A.3:** Test supported OS/runtime combinations and document omissions. Validate path handling, process cancellation, and packaging on each advertised target.
+- [x] **P05.A.4:** Measure the agreed latency, memory, context, and usage budgets; address significant regressions using evidence.
+- [x] **P05.A.5:** Review telemetry, data retention/deletion, redaction, credential handling, and dependency/license compatibility.
 
 ## 05.B — Publishable SDK and host examples
 
@@ -35,3 +35,11 @@ Deliverables: packaged SDK/CLI, examples, compatibility policy, release evidence
 - SDK usage does not require application-specific global state or terminal interaction.
 - Release artifacts, documentation, evaluation evidence, and known limitations are available in the agreed channel.
 - Phase 06 can begin against a stable public API rather than internal imports.
+
+## Verification evidence
+
+- 05.A: `evaluation/results/phase-05-a1-release-evaluation-2026-11-26.md`,
+  `phase-05-a3-compatibility-2026-11-30.md`,
+  `phase-05-a4-performance-2026-11-30.md`, and
+  `phase-05-a5-release-safety-2026-11-30.md`; 121 deterministic tests pass on
+  Node 24 and 26, repository Q&A passes 8/8, and the live gate passes 3/3.
