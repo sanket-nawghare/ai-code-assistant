@@ -1,4 +1,10 @@
-import { SDK_CONTRACT_VERSION } from "@ai-code-assistant/core";
+import { createAssistant, SDK_CONTRACT_VERSION } from "@ai-code-assistant/core";
+import {
+  createGeminiProvider,
+  DEFAULT_GEMINI_MODEL,
+} from "@ai-code-assistant/provider-gemini";
+import { openLocalSessionStore } from "@ai-code-assistant/storage-local";
+import { openLocalWorkspace } from "@ai-code-assistant/workspace-local";
 import * as vscode from "vscode";
 import {
   CredentialVault,
@@ -6,6 +12,12 @@ import {
   type WorkspaceSelectionHost,
 } from "./configuration.js";
 import { evaluateHostCapabilities } from "./capabilities.js";
+import { buildEditorContextHints } from "./context-hints.js";
+import { showProposalDiffs } from "./editor-edits.js";
+import { EditorWorkspaceAdapter } from "./editor-workspace.js";
+import { presentRun } from "./presentation.js";
+import { openSavedFileExecutor } from "./validation-policy.js";
+import { VsCodeEditorBridge } from "./vscode-bridge.js";
 
 export const VSCODE_BASELINE = "1.146.0" as const;
 
@@ -22,7 +34,7 @@ class ExtensionRuntime implements vscode.Disposable {
   #disposed = false;
   #cancelActive: (() => Promise<void>) | undefined;
 
-  constructor(context: vscode.ExtensionContext) {
+  constructor(private readonly context: vscode.ExtensionContext) {
     this.#credentials = new CredentialVault(context.secrets);
   }
 
@@ -88,11 +100,170 @@ class ExtensionRuntime implements vscode.Disposable {
       if (choice === "Set API Key") await this.#setApiKey();
       return;
     }
-    this.#output.info(`${mode} command prepared for ${folder.uri.toString()}`);
-    this.#output.show(true);
-    await vscode.window.showInformationMessage(
-      "AI Code Assistant host is ready. Editor run presentation is initializing.",
-    );
+    if (this.#cancelActive) {
+      await vscode.window.showWarningMessage(
+        "An assistant run is already active.",
+      );
+      return;
+    }
+    const prompt = await vscode.window.showInputBox({
+      title: `AI Code Assistant: ${mode}`,
+      prompt: "Describe the repository question, change, or validation goal.",
+      ignoreFocusOut: true,
+    });
+    if (!prompt?.trim()) return;
+    await this.#run(folder, key, prompt.trim(), mode);
+  }
+
+  async #run(
+    folder: vscode.WorkspaceFolder,
+    apiKey: string,
+    prompt: string,
+    mode: "question" | "preview" | "apply" | "validate",
+  ): Promise<void> {
+    const bridge = new VsCodeEditorBridge(folder);
+    let session:
+      | Awaited<ReturnType<ReturnType<typeof createAssistant>["createSession"]>>
+      | undefined;
+    let assistant: ReturnType<typeof createAssistant> | undefined;
+    try {
+      const local = await openLocalWorkspace({ root: folder.uri.fsPath });
+      const workspace = new EditorWorkspaceAdapter(
+        local.workspaceId,
+        local,
+        bridge,
+        bridge,
+      );
+      const configuration = vscode.workspace.getConfiguration(
+        "aiCodeAssistant",
+        folder.uri,
+      );
+      const provider = createGeminiProvider({
+        apiKey,
+        model: configuration.get<string>("model", DEFAULT_GEMINI_MODEL),
+      });
+      const store = configuration.get<boolean>("persistSessions", false)
+        ? await openLocalSessionStore({
+            directory: vscode.Uri.joinPath(
+              this.context.storageUri ?? this.context.globalStorageUri,
+              "sessions",
+            ).fsPath,
+          })
+        : undefined;
+      const executorResult =
+        mode === "validate"
+          ? await openSavedFileExecutor({
+              root: folder.uri.fsPath,
+              workspaceId: local.workspaceId,
+              buffers: bridge.list(),
+            })
+          : undefined;
+      if (executorResult) this.#output.info(executorResult.policy.disclosure);
+      assistant = createAssistant({
+        provider,
+        workspace,
+        ...(store ? { store } : {}),
+        ...(executorResult ? { executor: executorResult.executor } : {}),
+        ownership: {
+          provider: "owned",
+          workspace: "owned",
+          ...(store ? { store: "owned" } : {}),
+          ...(executorResult ? { executor: "owned" } : {}),
+        },
+      });
+      session = await assistant.createSession({
+        workspaceId: local.workspaceId,
+      });
+      const activePath = vscode.window.activeTextEditor
+        ? bridge.pathFor(vscode.window.activeTextEditor.document.uri)
+        : undefined;
+      const selections =
+        activePath && vscode.window.activeTextEditor
+          ? vscode.window.activeTextEditor.selections.map((selection) => ({
+              path: activePath,
+              startLine: selection.start.line + 1,
+              endLine: selection.end.line + 1,
+            }))
+          : [];
+      const diagnostics = vscode.languages
+        .getDiagnostics()
+        .flatMap(([uri, values]) => {
+          const path = bridge.pathFor(uri);
+          return path
+            ? values.map((diagnostic) => ({
+                path,
+                startLine: diagnostic.range.start.line + 1,
+                endLine: diagnostic.range.end.line + 1,
+              }))
+            : [];
+        });
+      const hints = buildEditorContextHints(local.workspaceId, {
+        documents: bridge.list().map((buffer) => ({
+          path: buffer.path,
+          text: buffer.text,
+          version: buffer.documentVersion,
+        })),
+        selections,
+        diagnostics,
+      });
+      const run = session.start({
+        input: prompt,
+        context: { hints },
+        ...(mode === "preview"
+          ? { editing: { mode: "preview" as const } }
+          : {}),
+        ...(mode === "apply" ? { editing: { mode: "apply" as const } } : {}),
+        ...(mode === "validate" ? { execution: {} } : {}),
+      });
+      this.#cancelActive = () => run.cancel("Cancelled from VS Code");
+      this.#output.clear();
+      this.#output.show(true);
+      await presentRun(run, {
+        setStatus: (status) => {
+          this.#status.text = `$(sparkle) AI Assistant: ${status}`;
+        },
+        append: (text) => this.#output.append(text),
+        progress: (message) => this.#output.info(message),
+        showReference: (reference) =>
+          this.#output.info(
+            `Source ${reference.resource.path}:${reference.startLine}-${reference.endLine} [${reference.status}]`,
+          ),
+        showProposal: (proposal) =>
+          showProposalDiffs(workspace, proposal, bridge),
+        requestApproval: async (request) => {
+          const choice = await vscode.window.showWarningMessage(
+            `${request.payload.summary}\n\nApprove this exact ${request.kind} operation once?`,
+            { modal: true },
+            "Approve Once",
+            "Deny",
+          );
+          return choice === "Approve Once"
+            ? { decision: "approve_once" }
+            : { decision: "deny", reason: "Denied in VS Code" };
+        },
+        showResult: (result) => {
+          this.#output.info(`Run ${result.status}: ${result.summary}`);
+          if (result.status === "completed")
+            void vscode.window.showInformationMessage(result.summary);
+          else
+            void vscode.window.showErrorMessage(
+              result.error?.message ?? result.summary,
+            );
+        },
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unknown editor host failure.";
+      this.#output.error(message);
+      this.#output.show(true);
+      await vscode.window.showErrorMessage(`AI Code Assistant: ${message}`);
+    } finally {
+      this.#cancelActive = undefined;
+      await session?.close().catch(() => undefined);
+      await assistant?.dispose().catch(() => undefined);
+      bridge.dispose();
+      this.#status.text = "$(sparkle) AI Assistant: Ready";
+    }
   }
 
   async #setApiKey(): Promise<void> {

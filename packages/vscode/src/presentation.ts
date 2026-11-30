@@ -14,6 +14,12 @@ export interface RunPresentationView {
   append(text: string): void;
   progress(message: string): void;
   showReference(reference: ContextReference): void;
+  showProposal?(
+    proposal: Extract<
+      RunEvent,
+      { type: "patch.proposed" }
+    >["payload"]["proposal"],
+  ): Promise<void>;
   requestApproval(request: ApprovalRequest): Promise<ApprovalDecision>;
   showResult(result: RunResult): void;
 }
@@ -51,6 +57,8 @@ export async function presentRun(
         for (const reference of event.payload.references)
           view.showReference(reference);
       }
+      if (event.type === "patch.proposed")
+        await view.showProposal?.(event.payload.proposal);
       const progress = progressMessage(event);
       if (progress) view.progress(progress);
       if (event.type === "approval.requested") {

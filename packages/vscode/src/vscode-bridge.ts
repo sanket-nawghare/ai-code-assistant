@@ -56,6 +56,10 @@ export class VsCodeEditorBridge
     return document ? this.#snapshot(document) : undefined;
   }
 
+  pathFor(uri: vscode.Uri): string | undefined {
+    return relativeDocumentPath(this.folder, uri);
+  }
+
   async apply(proposal: ChangeProposal): Promise<boolean> {
     const edit = new vscode.WorkspaceEdit();
     for (const operation of proposal.operations) {
