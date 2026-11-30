@@ -5,7 +5,10 @@ export {
 } from "./assistant.js";
 export { SdkError } from "./errors.js";
 export { DeterministicFakeProvider } from "./fake-provider.js";
-export { EphemeralSessionStore } from "./store.js";
+export {
+  EphemeralSessionStore,
+  SESSION_RECORD_SCHEMA_VERSION,
+} from "./store.js";
 export {
   CHANGE_PROPOSAL_TOOL,
   buildChangeProposal,
