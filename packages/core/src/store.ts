@@ -12,6 +12,8 @@ import type {
   StoreReadRequest,
 } from "./types.js";
 
+export const SESSION_RECORD_SCHEMA_VERSION = 1 as const;
+
 function freezeJson(value: JsonValue): JsonValue {
   if (Array.isArray(value)) {
     return Object.freeze(value.map((entry) => freezeJson(entry)));
@@ -54,7 +56,7 @@ export class EphemeralSessionStore implements SessionStore {
   async append(record: SessionRecord): Promise<AppendReceipt> {
     this.#requireActive();
     requireSessionId(record.sessionId);
-    if (record.schemaVersion !== 1) {
+    if (record.schemaVersion !== SESSION_RECORD_SCHEMA_VERSION) {
       throw new SdkError(
         "STORE_VERSION_UNSUPPORTED",
         "Session record schema version is unsupported.",
@@ -99,6 +101,7 @@ export class EphemeralSessionStore implements SessionStore {
       recordCount: records.length,
       lastSequence: records.at(-1)?.sequence ?? 0,
       repaired: false,
+      orphaned: records.length > 0 && records.at(-1)?.type !== "session.closed",
     });
   }
 

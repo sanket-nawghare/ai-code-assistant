@@ -168,6 +168,67 @@ function parseJournal(content: string): readonly SessionRecord[] {
   return records;
 }
 
+function processIsAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid < 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "EPERM"
+    );
+  }
+}
+
+async function acquireWriterLock(lockPath: string): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const handle = await open(
+        lockPath,
+        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+        0o600,
+      );
+      await handle.writeFile(`${process.pid}\n`);
+      await handle.sync();
+      await handle.close();
+      return;
+    } catch (error) {
+      if (
+        typeof error !== "object" ||
+        error === null ||
+        !("code" in error) ||
+        error.code !== "EEXIST"
+      )
+        throw error;
+      const owner = Number.parseInt(
+        (await readFile(lockPath, "utf8")).trim(),
+        10,
+      );
+      if (processIsAlive(owner))
+        throw new SdkError(
+          "INVALID_CONFIGURATION",
+          "Session state directory already has a writer.",
+        );
+      await unlink(lockPath).catch((unlinkError: unknown) => {
+        if (
+          typeof unlinkError !== "object" ||
+          unlinkError === null ||
+          !("code" in unlinkError) ||
+          unlinkError.code !== "ENOENT"
+        )
+          throw unlinkError;
+      });
+    }
+  }
+  throw new SdkError(
+    "INVALID_CONFIGURATION",
+    "Session state directory writer lock could not be acquired.",
+  );
+}
+
 export class LocalSessionStore implements SessionStore {
   readonly kind = "local-session-store";
   readonly #directory: string;
@@ -193,28 +254,7 @@ export class LocalSessionStore implements SessionStore {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await chmod(directory, 0o700);
     const lockPath = join(directory, ".writer.lock");
-    try {
-      const handle = await open(
-        lockPath,
-        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
-        0o600,
-      );
-      await handle.writeFile(`${process.pid}\n`);
-      await handle.close();
-    } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "EEXIST"
-      ) {
-        throw new SdkError(
-          "INVALID_CONFIGURATION",
-          "Session state directory already has a writer.",
-        );
-      }
-      throw error;
-    }
+    await acquireWriterLock(lockPath);
     return new LocalSessionStore(directory, options.durability ?? "flush");
   }
 
@@ -280,6 +320,7 @@ export class LocalSessionStore implements SessionStore {
       recordCount: records.length,
       lastSequence: records.at(-1)?.sequence ?? 0,
       repaired,
+      orphaned: records.length > 0 && records.at(-1)?.type !== "session.closed",
     };
   }
 
