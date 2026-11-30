@@ -99,6 +99,7 @@
     "@ai-code-assistant/core": "workspace:^",
     "@ai-code-assistant/executor-local": "workspace:^",
     "@ai-code-assistant/provider-gemini": "workspace:^",
-    "@ai-code-assistant/storage-local": "workspace:^"
+    "@ai-code-assistant/storage-local": "workspace:^",
+    "@ai-code-assistant/workspace-local": "workspace:^"
   }
 }

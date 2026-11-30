@@ -252,6 +252,9 @@ importers:
       '@ai-code-assistant/storage-local':
         specifier: workspace:^
         version: link:../storage-local
+      '@ai-code-assistant/workspace-local':
+        specifier: workspace:^
+        version: link:../workspace-local
 
   packages/workspace-local:
     dependencies:
