@@ -13,3 +13,7 @@
   source disclosures, inline approvals, cancellation, and bounded history.
 - Bounded and prioritized editor context hints so many open files or diagnostics
   cannot exhaust the SDK snippet budget before repository search runs.
+- Added `@file` autocomplete in sidebar chat and prioritized selected file
+  references as explicit context.
+- Clamped editor-buffer snippet requests at end-of-file so short open files do
+  not fail with an invalid line-range error.

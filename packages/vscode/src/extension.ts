@@ -5,6 +5,7 @@ import {
 } from "@ai-code-assistant/provider-gemini";
 import { openLocalSessionStore } from "@ai-code-assistant/storage-local";
 import { openLocalWorkspace } from "@ai-code-assistant/workspace-local";
+import { relative, sep } from "node:path";
 import * as vscode from "vscode";
 import {
   CredentialVault,
@@ -16,6 +17,7 @@ import { buildEditorContextHints } from "./context-hints.js";
 import { CHAT_VIEW_ID, type ChatMode, ChatViewProvider } from "./chat-view.js";
 import { showProposalDiffs } from "./editor-edits.js";
 import { EditorWorkspaceAdapter } from "./editor-workspace.js";
+import { extractFileMentions } from "./file-mentions.js";
 import { presentRun } from "./presentation.js";
 import { RunLifecycle } from "./run-lifecycle.js";
 import { openSavedFileExecutor } from "./validation-policy.js";
@@ -40,13 +42,14 @@ class ExtensionRuntime implements vscode.Disposable {
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.#credentials = new CredentialVault(context.secrets);
-    this.#chat = new ChatViewProvider({
+    this.#chat = new ChatViewProvider(context.extensionUri, {
       submit: (prompt, mode) => this.#prepareRun(mode, prompt),
       cancel: () => this.#cancelRun(),
       newChat: async () => {
         await this.#runs.cancel("Started a new chat");
       },
       setApiKey: () => this.#setApiKey(),
+      fileQuery: (query) => this.#suggestFiles(query),
       openReference: (input) => this.#openReference(input),
     });
   }
@@ -224,6 +227,7 @@ class ExtensionRuntime implements vscode.Disposable {
         selections,
         diagnostics,
         ...(activePath ? { activeDocumentPath: activePath } : {}),
+        referencedPaths: extractFileMentions(prompt),
       });
       this.#chat.beginTurn(
         prompt,
@@ -326,6 +330,42 @@ class ExtensionRuntime implements vscode.Disposable {
       selection: new vscode.Range(start, 0, end, Number.MAX_SAFE_INTEGER),
       preserveFocus: false,
     });
+  }
+
+  async #suggestFiles(query: string): Promise<readonly string[]> {
+    const activeFolder = vscode.window.activeTextEditor
+      ? vscode.workspace.getWorkspaceFolder(
+          vscode.window.activeTextEditor.document.uri,
+        )
+      : undefined;
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const folder =
+      activeFolder ??
+      this.#lastFolder ??
+      (folders.length === 1 ? folders[0] : undefined);
+    if (!folder) return [];
+
+    const normalizedQuery = query.toLowerCase();
+    const files = await vscode.workspace.findFiles(
+      new vscode.RelativePattern(folder, "**/*"),
+      undefined,
+      2_000,
+    );
+    return files
+      .map((uri) =>
+        relative(folder.uri.fsPath, uri.fsPath).split(sep).join("/"),
+      )
+      .filter((path) => path.toLowerCase().includes(normalizedQuery))
+      .sort((left, right) => {
+        const leftStarts = left.toLowerCase().startsWith(normalizedQuery);
+        const rightStarts = right.toLowerCase().startsWith(normalizedQuery);
+        return leftStarts === rightStarts
+          ? left.localeCompare(right)
+          : leftStarts
+            ? -1
+            : 1;
+      })
+      .slice(0, 12);
   }
 
   #workspaceSelectionHost(): WorkspaceSelectionHost {

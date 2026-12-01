@@ -136,7 +136,7 @@
     "dist/extension.cjs",
     "README.md",
     "CHANGELOG.md",
-    "media/icon.svg"
+    "media/**"
   ],
   "dependencies": {
     "@ai-code-assistant/core": "workspace:^",

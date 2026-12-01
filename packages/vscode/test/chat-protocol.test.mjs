@@ -33,6 +33,14 @@ test("chat protocol accepts bounded known messages and rejects malformed input",
     }).prompt.length,
     20_000,
   );
+  assert.deepEqual(parseChatInbound({ type: "fileQuery", query: "approval" }), {
+    type: "fileQuery",
+    query: "approval",
+  });
+  assert.equal(
+    parseChatInbound({ type: "fileQuery", query: "x".repeat(201) }),
+    undefined,
+  );
 });
 
 test("sidebar manifest and source enforce a constrained accessible webview", async () => {
@@ -41,17 +49,18 @@ test("sidebar manifest and source enforce a constrained accessible webview", asy
     await readFile(new URL("package.json", root), "utf8"),
   );
   const source = await readFile(new URL("src/chat-view.ts", root), "utf8");
+  const client = await readFile(new URL("media/chat.js", root), "utf8");
   assert.equal(manifest.contributes.views.aiCodeAssistant[0].type, "webview");
   assert.equal(
     manifest.contributes.views.aiCodeAssistant[0].id,
     "aiCodeAssistant.chat",
   );
   assert.match(source, /default-src 'none'/);
-  assert.match(source, /script-src 'nonce-/);
+  assert.match(source, /script-src \$\{webview\.cspSource\}/);
   assert.match(source, /aria-live="polite"/);
   assert.match(source, /aria-label="Workflow"/);
-  assert.match(source, /document\.createTextNode\(m\.text\)/);
-  assert.doesNotMatch(source, /innerHTML|eval\(/);
+  assert.match(client, /document\.createTextNode\(message\.text\)/);
+  assert.doesNotMatch(`${source}\n${client}`, /innerHTML|eval\(/);
   assert.match(source, /#history\.length > 300/);
   assert.match(source, /#historyBytes > 262_144/);
 });

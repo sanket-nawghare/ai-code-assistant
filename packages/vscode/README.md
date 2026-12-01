@@ -31,6 +31,18 @@ and exact approve-once/deny controls stay in the conversation. Source chips
 open the referenced editor range; proposed changes still open in VS Code's
 native diff editor before approval.
 
+Type `@` in the composer to search workspace files, then select a suggestion
+with the mouse or the arrow keys and Enter. For example:
+
+```text
+What do you think about @packages/core/src/approval.ts?
+```
+
+Paths containing spaces are inserted as quoted mentions, such as
+`@"docs/design notes.md"`. Up to four explicit file mentions are prioritized
+ahead of selections, the active editor, diagnostics, and repository search;
+the overall context remains bounded.
+
 Use **Stop** to cancel the active run and **New chat** to cancel any current run
 and clear the visible conversation. Conversation replay is bounded and kept
 only in extension memory so a hidden or reconstructed sidebar can recover; it
@@ -39,9 +51,10 @@ is not durable chat storage and is cleared when the extension host reloads.
 ## Data flow
 
 For each run, the host selects exactly one workspace folder and converts open
-documents, selections, and diagnostics into bounded SDK context hints. The core
-SDK selects context; the configured Gemini provider receives the prompt and
-selected source text over its API. Native diff views stay local. Edits require
+documents, explicit `@file` mentions, selections, and diagnostics into bounded
+SDK context hints. The core SDK selects context; the configured Gemini provider
+receives the prompt and selected source text over its API. Native diff views
+stay local. Edits require
 an exact approval and document-version match, and validation commands require a
 separate approval. Optional session persistence stores redacted run metadata in
 extension storage; it is off by default.

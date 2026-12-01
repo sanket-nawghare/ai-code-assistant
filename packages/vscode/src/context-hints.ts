@@ -27,6 +27,7 @@ export interface EditorContextSnapshot {
   readonly selections: readonly EditorSelectionSnapshot[];
   readonly diagnostics: readonly EditorDiagnosticSnapshot[];
   readonly activeDocumentPath?: string;
+  readonly referencedPaths?: readonly string[];
 }
 
 export const EDITOR_HOST_HINT_LIMIT = 8;
@@ -72,8 +73,16 @@ export function buildEditorContextHints(
     ),
   });
 
-  // Explicit selections and the active document carry the strongest editor
-  // intent. Repository search fills remaining SDK context slots from the query.
+  // Explicit file mentions carry the strongest intent, followed by selections
+  // and the active document. Repository search fills the remaining SDK slots.
+  for (const path of context.referencedPaths ?? []) {
+    const document = documents.get(path);
+    add({
+      resource: resource(workspaceId, path),
+      origin: "host",
+      ...(document === undefined ? {} : { snapshot: snapshot(document) }),
+    });
+  }
   for (const selection of context.selections) {
     const document = documents.get(selection.path);
     add({
