@@ -11,7 +11,7 @@ export const CHAT_VIEW_ID = "aiCodeAssistant.chat";
 export type ChatMode = "question" | "preview" | "apply" | "validate";
 export type ChatInboundMessage =
   | { type: "submit"; prompt: string; mode: ChatMode }
-  | { type: "cancel" | "newChat" | "setApiKey" }
+  | { type: "cancel" | "newChat" | "setApiKey" | "ready" }
   | { type: "openReference"; path: string; startLine: number; endLine: number }
   | { type: "approval"; id: string; decision: "approve_once" | "deny" };
 export type ChatOutboundMessage =
@@ -58,7 +58,8 @@ export function parseChatInbound(
   if (
     message.type === "cancel" ||
     message.type === "newChat" ||
-    message.type === "setApiKey"
+    message.type === "setApiKey" ||
+    message.type === "ready"
   )
     return { type: message.type };
   if (
@@ -95,6 +96,8 @@ export function parseChatInbound(
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
   #view: vscode.WebviewView | undefined;
+  readonly #history: ChatOutboundMessage[] = [];
+  #historyBytes = 0;
   readonly #approvals = new Map<string, (decision: ApprovalDecision) => void>();
   constructor(private readonly actions: ChatViewActions = {}) {}
 
@@ -155,6 +158,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return new Promise((resolve) => this.#approvals.set(request.id, resolve));
   }
   post(message: ChatOutboundMessage): void {
+    if (message.type === "newChat") {
+      this.#history.length = 0;
+      this.#historyBytes = 0;
+    } else if (
+      message.type !== "setMode" &&
+      message.type !== "status" &&
+      message.type !== "approvalRequested"
+    ) {
+      const bytes = Buffer.byteLength(JSON.stringify(message));
+      this.#history.push(message);
+      this.#historyBytes += bytes;
+      while (this.#history.length > 300 || this.#historyBytes > 262_144) {
+        const removed = this.#history.shift();
+        if (removed)
+          this.#historyBytes -= Buffer.byteLength(JSON.stringify(removed));
+      }
+    }
     void this.#view?.webview.postMessage(message);
   }
 
@@ -173,6 +193,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       case "setApiKey":
         await this.actions.setApiKey?.();
+        break;
+      case "ready":
+        for (const historical of this.#history)
+          void this.#view?.webview.postMessage(historical);
         break;
       case "openReference":
         await this.actions.openReference?.(message);
