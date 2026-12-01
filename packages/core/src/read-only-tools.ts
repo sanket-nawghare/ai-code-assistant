@@ -11,11 +11,14 @@ export const READ_ONLY_WORKSPACE_TOOLS: readonly ProviderToolDefinition[] = [
     type: "function",
     name: "workspace_list",
     description:
-      "List policy-eligible entries beneath a workspace-relative path.",
+      "List policy-eligible entries beneath a workspace-relative directory. Use workspace_read, not workspace_list, for a file path.",
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string" },
+        path: {
+          type: "string",
+          description: "Optional workspace-relative directory path.",
+        },
         maxEntries: { type: "integer", minimum: 1, maximum: 2_000 },
       },
       additionalProperties: false,
@@ -29,7 +32,10 @@ export const READ_ONLY_WORKSPACE_TOOLS: readonly ProviderToolDefinition[] = [
       type: "object",
       properties: {
         query: { type: "string", minLength: 1 },
-        path: { type: "string" },
+        path: {
+          type: "string",
+          description: "Optional workspace-relative directory path.",
+        },
         caseSensitive: { type: "boolean" },
         maxResults: { type: "integer", minimum: 1, maximum: 100 },
       },
@@ -126,6 +132,29 @@ function requireCapability(
   }
 }
 
+function directoryToolError(
+  name: string,
+  error: unknown,
+): WorkspaceToolExecution | undefined {
+  if (
+    (name !== "workspace_list" && name !== "workspace_search") ||
+    !(error instanceof SdkError) ||
+    error.code !== "WORKSPACE_UNSUPPORTED_FILE"
+  )
+    return undefined;
+  const output = JSON.stringify({
+    error: {
+      code: error.code,
+      message: error.message,
+      userAction: `${name} requires a directory path. Use workspace_read to access a file path.`,
+    },
+  });
+  return {
+    output,
+    bytesRead: new TextEncoder().encode(output).byteLength,
+  };
+}
+
 export function canonicalToolCall(
   name: string,
   args: Readonly<Record<string, JsonValue>>,
@@ -154,46 +183,58 @@ export async function executeReadOnlyWorkspaceTool(options: {
   if (name === "workspace_list") {
     requireCapability(capabilities.list, workspace.list, "list");
     exactKeys(args, ["path", "maxEntries"]);
-    result = await workspace.list?.({
-      ...(args.path === undefined
-        ? {}
-        : { path: optionalString(args.path, "path") as string }),
-      ...(args.maxEntries === undefined
-        ? {}
-        : {
-            maxEntries: optionalInteger(
-              args.maxEntries,
-              "maxEntries",
-              2_000,
-            ) as number,
-          }),
-    });
+    try {
+      result = await workspace.list?.({
+        ...(args.path === undefined
+          ? {}
+          : { path: optionalString(args.path, "path") as string }),
+        ...(args.maxEntries === undefined
+          ? {}
+          : {
+              maxEntries: optionalInteger(
+                args.maxEntries,
+                "maxEntries",
+                2_000,
+              ) as number,
+            }),
+      });
+    } catch (error) {
+      const recovery = directoryToolError(name, error);
+      if (recovery) return recovery;
+      throw error;
+    }
   } else if (name === "workspace_search") {
     requireCapability(capabilities.search, workspace.search, "search");
     exactKeys(args, ["query", "path", "caseSensitive", "maxResults"]);
-    result = await workspace.search?.({
-      query: requiredString(args.query, "query"),
-      ...(args.path === undefined
-        ? {}
-        : { path: optionalString(args.path, "path") as string }),
-      ...(args.caseSensitive === undefined
-        ? {}
-        : {
-            caseSensitive: optionalBoolean(
-              args.caseSensitive,
-              "caseSensitive",
-            ) as boolean,
-          }),
-      ...(args.maxResults === undefined
-        ? {}
-        : {
-            maxResults: optionalInteger(
-              args.maxResults,
-              "maxResults",
-              100,
-            ) as number,
-          }),
-    });
+    try {
+      result = await workspace.search?.({
+        query: requiredString(args.query, "query"),
+        ...(args.path === undefined
+          ? {}
+          : { path: optionalString(args.path, "path") as string }),
+        ...(args.caseSensitive === undefined
+          ? {}
+          : {
+              caseSensitive: optionalBoolean(
+                args.caseSensitive,
+                "caseSensitive",
+              ) as boolean,
+            }),
+        ...(args.maxResults === undefined
+          ? {}
+          : {
+              maxResults: optionalInteger(
+                args.maxResults,
+                "maxResults",
+                100,
+              ) as number,
+            }),
+      });
+    } catch (error) {
+      const recovery = directoryToolError(name, error);
+      if (recovery) return recovery;
+      throw error;
+    }
   } else if (name === "workspace_read") {
     requireCapability(capabilities.read, workspace.read, "read");
     exactKeys(args, ["path", "startLine", "endLine"]);
