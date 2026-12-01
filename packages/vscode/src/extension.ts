@@ -223,6 +223,7 @@ class ExtensionRuntime implements vscode.Disposable {
         })),
         selections,
         diagnostics,
+        ...(activePath ? { activeDocumentPath: activePath } : {}),
       });
       this.#chat.beginTurn(
         prompt,

@@ -26,7 +26,11 @@ export interface EditorContextSnapshot {
   readonly documents: readonly EditorDocumentSnapshot[];
   readonly selections: readonly EditorSelectionSnapshot[];
   readonly diagnostics: readonly EditorDiagnosticSnapshot[];
+  readonly activeDocumentPath?: string;
 }
+
+export const EDITOR_HOST_HINT_LIMIT = 8;
+export const EDITOR_HOST_HINT_MAX_LINES = 16;
 
 function resource(workspaceId: string, path: string) {
   return { schemaVersion: 1 as const, workspaceId, path };
@@ -50,31 +54,59 @@ export function buildEditorContextHints(
     context.documents.map((document) => [document.path, document]),
   );
   const hints: HostContextHint[] = [];
-  for (const document of context.documents) {
-    hints.push({
-      resource: resource(workspaceId, document.path),
-      origin: "open-document",
-      snapshot: snapshot(document),
-    });
-  }
+  const seenRanges = new Set<string>();
+  const add = (hint: HostContextHint): void => {
+    if (hints.length >= EDITOR_HOST_HINT_LIMIT) return;
+    const start = hint.startLine ?? 1;
+    const end = hint.endLine ?? start + EDITOR_HOST_HINT_MAX_LINES - 1;
+    const key = `${hint.resource.path}:${start}-${end}`;
+    if (seenRanges.has(key)) return;
+    seenRanges.add(key);
+    hints.push(hint);
+  };
+  const boundedRange = (startLine: number, endLine: number) => ({
+    startLine,
+    endLine: Math.min(
+      Math.max(startLine, endLine),
+      startLine + EDITOR_HOST_HINT_MAX_LINES - 1,
+    ),
+  });
+
+  // Explicit selections and the active document carry the strongest editor
+  // intent. Repository search fills remaining SDK context slots from the query.
   for (const selection of context.selections) {
     const document = documents.get(selection.path);
-    hints.push({
+    add({
       resource: resource(workspaceId, selection.path),
       origin: "selection",
-      startLine: selection.startLine,
-      endLine: selection.endLine,
+      ...boundedRange(selection.startLine, selection.endLine),
       ...(document === undefined ? {} : { snapshot: snapshot(document) }),
+    });
+  }
+  const activeDocument = context.activeDocumentPath
+    ? documents.get(context.activeDocumentPath)
+    : undefined;
+  if (activeDocument) {
+    add({
+      resource: resource(workspaceId, activeDocument.path),
+      origin: "open-document",
+      snapshot: snapshot(activeDocument),
     });
   }
   for (const diagnostic of context.diagnostics) {
     const document = documents.get(diagnostic.path);
-    hints.push({
+    add({
       resource: resource(workspaceId, diagnostic.path),
       origin: "diagnostic",
-      startLine: diagnostic.startLine,
-      endLine: diagnostic.endLine,
+      ...boundedRange(diagnostic.startLine, diagnostic.endLine),
       ...(document === undefined ? {} : { snapshot: snapshot(document) }),
+    });
+  }
+  for (const document of context.documents) {
+    add({
+      resource: resource(workspaceId, document.path),
+      origin: "open-document",
+      snapshot: snapshot(document),
     });
   }
   return Object.freeze(hints);

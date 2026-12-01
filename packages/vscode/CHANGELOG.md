@@ -11,3 +11,5 @@
   with a workflow-focused feedback template.
 - Added a secure Activity Bar chat sidebar with streaming turns, context and
   source disclosures, inline approvals, cancellation, and bounded history.
+- Bounded and prioritized editor context hints so many open files or diagnostics
+  cannot exhaust the SDK snippet budget before repository search runs.
