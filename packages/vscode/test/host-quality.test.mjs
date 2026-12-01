@@ -11,7 +11,9 @@ test("activation is command-scoped and the editor workflows are keyboard accessi
   assert.ok(manifest.activationEvents.length > 0);
   assert.ok(
     manifest.activationEvents.every((event) =>
-      event.startsWith("onCommand:aiCodeAssistant."),
+      /^(onCommand:aiCodeAssistant\.|onView:aiCodeAssistant\.chat$)/.test(
+        event,
+      ),
     ),
   );
   assert.ok(!manifest.activationEvents.includes("*"));

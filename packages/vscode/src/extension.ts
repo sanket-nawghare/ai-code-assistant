@@ -13,7 +13,7 @@ import {
 } from "./configuration.js";
 import { evaluateHostCapabilities } from "./capabilities.js";
 import { buildEditorContextHints } from "./context-hints.js";
-import { CHAT_VIEW_ID, ChatViewProvider } from "./chat-view.js";
+import { CHAT_VIEW_ID, type ChatMode, ChatViewProvider } from "./chat-view.js";
 import { showProposalDiffs } from "./editor-edits.js";
 import { EditorWorkspaceAdapter } from "./editor-workspace.js";
 import { presentRun } from "./presentation.js";
@@ -34,11 +34,21 @@ class ExtensionRuntime implements vscode.Disposable {
   );
   readonly #disposables: vscode.Disposable[] = [];
   readonly #runs = new RunLifecycle();
-  readonly #chat = new ChatViewProvider();
+  readonly #chat: ChatViewProvider;
   #disposed = false;
+  #lastFolder: vscode.WorkspaceFolder | undefined;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.#credentials = new CredentialVault(context.secrets);
+    this.#chat = new ChatViewProvider({
+      submit: (prompt, mode) => this.#prepareRun(mode, prompt),
+      cancel: () => this.#cancelRun(),
+      newChat: async () => {
+        await this.#runs.cancel("Started a new chat");
+      },
+      setApiKey: () => this.#setApiKey(),
+      openReference: (input) => this.#openReference(input),
+    });
   }
 
   register(): void {
@@ -52,20 +62,15 @@ class ExtensionRuntime implements vscode.Disposable {
     );
     register("aiCodeAssistant.openChat", () => this.#chat.reveal());
     register("aiCodeAssistant.newChat", async () => {
+      await this.#runs.cancel("Started a new chat");
       await this.#chat.reveal();
       this.#chat.newChat();
     });
-    register("aiCodeAssistant.ask", () => this.#prepareRun("question"));
-    register("aiCodeAssistant.previewEdit", () => this.#prepareRun("preview"));
-    register("aiCodeAssistant.applyEdit", () => this.#prepareRun("apply"));
-    register("aiCodeAssistant.validate", () => this.#prepareRun("validate"));
-    register("aiCodeAssistant.cancel", async () => {
-      if (await this.#runs.cancel()) return;
-      else
-        await vscode.window.showInformationMessage(
-          "There is no active assistant run.",
-        );
-    });
+    register("aiCodeAssistant.ask", () => this.#chat.reveal("question"));
+    register("aiCodeAssistant.previewEdit", () => this.#chat.reveal("preview"));
+    register("aiCodeAssistant.applyEdit", () => this.#chat.reveal("apply"));
+    register("aiCodeAssistant.validate", () => this.#chat.reveal("validate"));
+    register("aiCodeAssistant.cancel", () => this.#cancelRun());
     register("aiCodeAssistant.setApiKey", () => this.#setApiKey());
     register("aiCodeAssistant.clearApiKey", async () => {
       await this.#credentials.deleteGeminiApiKey();
@@ -80,14 +85,13 @@ class ExtensionRuntime implements vscode.Disposable {
     this.#disposables.push(this.#status);
   }
 
-  async #prepareRun(
-    mode: "question" | "preview" | "apply" | "validate",
-  ): Promise<void> {
+  async #prepareRun(mode: ChatMode, prompt: string): Promise<void> {
     const folder = await selectWorkspaceFolder(this.#workspaceSelectionHost());
     if (!folder) {
       await vscode.window.showWarningMessage(
         "Open or select a workspace folder before starting the assistant.",
       );
+      this.#chat.error("Open or select a workspace folder before starting.");
       return;
     }
     const capabilities = evaluateHostCapabilities({
@@ -102,6 +106,7 @@ class ExtensionRuntime implements vscode.Disposable {
       await vscode.window.showWarningMessage(
         `AI Code Assistant is disabled: ${capabilities.reason}`,
       );
+      this.#chat.error(`Workspace unavailable: ${capabilities.reason}`);
       return;
     }
     const key = await this.#credentials.getGeminiApiKey();
@@ -111,28 +116,27 @@ class ExtensionRuntime implements vscode.Disposable {
         "Set API Key",
       );
       if (choice === "Set API Key") await this.#setApiKey();
+      this.#chat.error(
+        "A Gemini API key is required. Use Set API Key in chat.",
+      );
       return;
     }
     if (this.#runs.active) {
       await vscode.window.showWarningMessage(
         "An assistant run is already active.",
       );
+      this.#chat.error("An assistant run is already active. Stop it first.");
       return;
     }
-    const prompt = await vscode.window.showInputBox({
-      title: `AI Code Assistant: ${mode}`,
-      prompt: "Describe the repository question, change, or validation goal.",
-      ignoreFocusOut: true,
-    });
-    if (!prompt?.trim()) return;
-    await this.#run(folder, key, prompt.trim(), mode);
+    this.#lastFolder = folder;
+    await this.#run(folder, key, prompt, mode);
   }
 
   async #run(
     folder: vscode.WorkspaceFolder,
     apiKey: string,
     prompt: string,
-    mode: "question" | "preview" | "apply" | "validate",
+    mode: ChatMode,
   ): Promise<void> {
     const bridge = new VsCodeEditorBridge(folder);
     let session:
@@ -220,6 +224,11 @@ class ExtensionRuntime implements vscode.Disposable {
         selections,
         diagnostics,
       });
+      this.#chat.beginTurn(
+        prompt,
+        mode,
+        `${folder.name} · ${bridge.list().length} open buffer(s) · ${selections.length} selection(s)`,
+      );
       const run = session.start({
         input: prompt,
         context: { hints },
@@ -231,46 +240,38 @@ class ExtensionRuntime implements vscode.Disposable {
       });
       releaseRun = this.#runs.begin((reason) => run.cancel(reason));
       this.#output.clear();
-      this.#output.show(true);
       await presentRun(run, {
         setStatus: (status) => {
           this.#status.text = `$(sparkle) AI Assistant: ${status}`;
+          this.#chat.status(status);
         },
-        append: (text) => this.#output.append(text),
-        progress: (message) => this.#output.info(message),
-        showReference: (reference) =>
+        append: (text) => {
+          this.#output.append(text);
+          this.#chat.append(text);
+        },
+        progress: (message) => {
+          this.#output.info(message);
+          this.#chat.progress(message);
+        },
+        showReference: (reference) => {
           this.#output.info(
             `Source ${reference.resource.path}:${reference.startLine}-${reference.endLine} [${reference.status}]`,
-          ),
+          );
+          this.#chat.reference(reference);
+        },
         showProposal: (proposal) =>
           showProposalDiffs(workspace, proposal, bridge),
-        requestApproval: async (request) => {
-          const choice = await vscode.window.showWarningMessage(
-            `${request.payload.summary}\n\nApprove this exact ${request.kind} operation once?`,
-            { modal: true },
-            "Approve Once",
-            "Deny",
-          );
-          return choice === "Approve Once"
-            ? { decision: "approve_once" }
-            : { decision: "deny", reason: "Denied in VS Code" };
-        },
+        requestApproval: (request) => this.#chat.requestApproval(request),
         showResult: (result) => {
           this.#output.info(`Run ${result.status}: ${result.summary}`);
-          if (result.status === "completed")
-            void vscode.window.showInformationMessage(result.summary);
-          else
-            void vscode.window.showErrorMessage(
-              result.error?.message ?? result.summary,
-            );
+          this.#chat.result(result);
         },
       });
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Unknown editor host failure.";
       this.#output.error(message);
-      this.#output.show(true);
-      await vscode.window.showErrorMessage(`AI Code Assistant: ${message}`);
+      this.#chat.error(message);
     } finally {
       releaseRun?.();
       await session?.close().catch(() => undefined);
@@ -294,6 +295,36 @@ class ExtensionRuntime implements vscode.Disposable {
     await vscode.window.showInformationMessage(
       "Gemini API key stored securely.",
     );
+  }
+
+  async #cancelRun(): Promise<void> {
+    if (await this.#runs.cancel()) return;
+    this.#chat.error("There is no active assistant run.");
+  }
+
+  async #openReference(input: {
+    path: string;
+    startLine: number;
+    endLine: number;
+  }): Promise<void> {
+    const segments = input.path.replaceAll("\\", "/").split("/");
+    if (
+      !this.#lastFolder ||
+      input.path.startsWith("/") ||
+      segments.includes("..")
+    ) {
+      this.#chat.error("The source reference is outside the active workspace.");
+      return;
+    }
+    const document = await vscode.workspace.openTextDocument(
+      vscode.Uri.joinPath(this.#lastFolder.uri, ...segments),
+    );
+    const start = Math.max(0, input.startLine - 1);
+    const end = Math.max(start, input.endLine - 1);
+    await vscode.window.showTextDocument(document, {
+      selection: new vscode.Range(start, 0, end, Number.MAX_SAFE_INTEGER),
+      preserveFocus: false,
+    });
   }
 
   #workspaceSelectionHost(): WorkspaceSelectionHost {
