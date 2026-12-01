@@ -166,13 +166,18 @@ export class EditorWorkspaceAdapter implements WorkspaceAdapter {
     const lines = buffer.text.split("\n");
     const totalLines = lines.length;
     const startLine = request.startLine ?? 1;
-    const endLine = request.endLine ?? totalLines;
-    if (startLine < 1 || endLine < startLine || endLine > totalLines) {
+    const requestedEndLine = request.endLine ?? totalLines;
+    if (
+      startLine < 1 ||
+      startLine > totalLines ||
+      requestedEndLine < startLine
+    ) {
       throw new SdkError(
         "INVALID_INPUT",
         "Requested editor line range is invalid.",
       );
     }
+    const endLine = Math.min(requestedEndLine, totalLines);
     return {
       schemaVersion: 1,
       resource: request.resource,

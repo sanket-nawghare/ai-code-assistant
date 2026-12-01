@@ -81,6 +81,22 @@ test("editor adapter reads and versions the current unsaved buffer", async () =>
   assert.equal(inspected.version.value, read.version.value);
 });
 
+test("editor reads clamp snippet ends at the current buffer EOF", async () => {
+  const adapter = fixture();
+  const resource = {
+    schemaVersion: 1,
+    workspaceId: "workspace",
+    path: "src/open.ts",
+  };
+  const read = await adapter.read({ resource, startLine: 1, endLine: 16 });
+  assert.equal(read.endLine, 2);
+  assert.deepEqual(read.lines, ["const value = 2;", ""]);
+  await assert.rejects(
+    adapter.read({ resource, startLine: 3, endLine: 16 }),
+    /line range is invalid/,
+  );
+});
+
 test("editor adapter replaces stale disk search matches and lists new buffers", async () => {
   const adapter = fixture();
   const search = await adapter.search({ query: "value = 2" });
