@@ -106,6 +106,14 @@ main {
   margin-top: 8px;
   border-radius: 5px;
 }
+.approval-status {
+  margin-top: 6px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+.approval.resolved {
+  border-color: var(--vscode-widget-border);
+}
 .deny,
 .stop {
   color: var(--vscode-foreground);
