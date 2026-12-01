@@ -13,6 +13,7 @@ import {
 } from "./configuration.js";
 import { evaluateHostCapabilities } from "./capabilities.js";
 import { buildEditorContextHints } from "./context-hints.js";
+import { CHAT_VIEW_ID, ChatViewProvider } from "./chat-view.js";
 import { showProposalDiffs } from "./editor-edits.js";
 import { EditorWorkspaceAdapter } from "./editor-workspace.js";
 import { presentRun } from "./presentation.js";
@@ -33,6 +34,7 @@ class ExtensionRuntime implements vscode.Disposable {
   );
   readonly #disposables: vscode.Disposable[] = [];
   readonly #runs = new RunLifecycle();
+  readonly #chat = new ChatViewProvider();
   #disposed = false;
 
   constructor(private readonly context: vscode.ExtensionContext) {
@@ -43,6 +45,16 @@ class ExtensionRuntime implements vscode.Disposable {
     const register = (id: string, handler: () => unknown) => {
       this.#disposables.push(vscode.commands.registerCommand(id, handler));
     };
+    this.#disposables.push(
+      vscode.window.registerWebviewViewProvider(CHAT_VIEW_ID, this.#chat, {
+        webviewOptions: { retainContextWhenHidden: true },
+      }),
+    );
+    register("aiCodeAssistant.openChat", () => this.#chat.reveal());
+    register("aiCodeAssistant.newChat", async () => {
+      await this.#chat.reveal();
+      this.#chat.newChat();
+    });
     register("aiCodeAssistant.ask", () => this.#prepareRun("question"));
     register("aiCodeAssistant.previewEdit", () => this.#prepareRun("preview"));
     register("aiCodeAssistant.applyEdit", () => this.#prepareRun("apply"));

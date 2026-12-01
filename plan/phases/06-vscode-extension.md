@@ -26,6 +26,14 @@ Deliverables: extension package, editor workspace adapter, native review/approva
 - [x] **P06.C.3:** Package and install the extension in a clean editor profile; document credentials, data flow, supported environments, and limitations.
 - [x] **P06.C.4:** Release an editor beta through the agreed channel and collect workflow-specific feedback before expanding editor features.
 
+## 06.D — Add the sidebar chat experience
+
+- [ ] **P06.D.1:** Contribute a dedicated Activity Bar container and secure, theme-aware sidebar webview shell without weakening extension-host boundaries.
+- [ ] **P06.D.2:** Render conversation turns, streaming output, progress, references, terminal states, and stop controls through a typed host/webview protocol.
+- [ ] **P06.D.3:** Move question, edit, apply, validation, and exact approval interactions into the chat while retaining native diff review and SDK policy enforcement.
+- [ ] **P06.D.4:** Add new-chat/history behavior, context disclosure, keyboard and screen-reader accessibility, responsive layout, and safe webview state restoration.
+- [ ] **P06.D.5:** Test the sidebar protocol and security properties, package and clean-install the updated VSIX, and update operator documentation and beta evidence.
+
 ## Exit gate
 
 - The extension uses public library contracts and contains no duplicated model orchestration or approval policy.
