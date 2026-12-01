@@ -1,7 +1,7 @@
 # AI Code Assistant — implementation plan
 
-Status: Phase 06 complete and awaiting review.
-Updated: 2026-11-30
+Status: Phase 06.D sidebar chat complete and awaiting review.
+Updated: 2026-12-01
 
 ## Product direction
 

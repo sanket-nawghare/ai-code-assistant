@@ -9,3 +9,5 @@
   and beta limitations.
 - Released through the checksum-manifested private/internal editor beta channel
   with a workflow-focused feedback template.
+- Added a secure Activity Bar chat sidebar with streaming turns, context and
+  source disclosures, inline approvals, cancellation, and bounded history.
