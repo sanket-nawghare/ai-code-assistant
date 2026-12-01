@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createAssistant } from "../dist/index.js";
+import { createAssistant, SdkError } from "../dist/index.js";
 
 function repositoryWorkspace() {
   const text =
@@ -23,7 +23,12 @@ function repositoryWorkspace() {
         versions: true,
       };
     },
-    async list() {
+    async list(request = {}) {
+      if (request.path === "src/auth.ts")
+        throw new SdkError(
+          "WORKSPACE_UNSUPPORTED_FILE",
+          "Workspace listing path must be a directory.",
+        );
       return {
         schemaVersion: 1,
         entries: [
@@ -189,6 +194,37 @@ test("validates schemas and refuses tools outside the read-only set", async () =
     const result = await runWith(provider);
     assert.equal(result.error?.code, code);
   }
+});
+
+test("returns a recoverable result when a model lists a mentioned file", async () => {
+  const provider = {
+    kind: "file-list-recovery-provider",
+    requests: [],
+    async capabilities() {
+      return { contractVersion: 1, streaming: true, toolCalls: true };
+    },
+    async *stream(request) {
+      this.requests.push(request);
+      if (this.requests.length === 1) {
+        yield {
+          type: "tool.call",
+          id: "mistaken-list",
+          name: "workspace_list",
+          arguments: { path: "src/auth.ts" },
+        };
+      } else {
+        assert.match(request.input, /workspace_list requires a directory path/);
+        assert.match(request.input, /workspace_read/);
+        yield { type: "text.delta", text: "Recovered after the tool error." };
+      }
+      yield { type: "completed" };
+    },
+  };
+
+  const result = await runWith(provider);
+  assert.equal(result.status, "completed");
+  assert.equal(result.summary, "Recovered after the tool error.");
+  assert.equal(provider.requests.length, 2);
 });
 
 test("stops repeated unproductive tool calls", async () => {

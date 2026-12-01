@@ -17,3 +17,5 @@
   references as explicit context.
 - Clamped editor-buffer snippet requests at end-of-file so short open files do
   not fail with an invalid line-range error.
+- Made mistaken directory-tool calls on explicit file mentions recoverable, so
+  the model can retry with the file-reading tool instead of ending the run.
