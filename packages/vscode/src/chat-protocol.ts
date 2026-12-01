@@ -21,6 +21,12 @@ export type ChatOutboundMessage =
       status: string;
     }
   | { type: "approvalRequested"; request: ApprovalRequest }
+  | {
+      type: "approvalResolved";
+      id: string;
+      decision: "approve_once" | "deny";
+    }
+  | { type: "approvalRejected"; id: string; message: string }
   | { type: "status"; status: string }
   | {
       type: "result";

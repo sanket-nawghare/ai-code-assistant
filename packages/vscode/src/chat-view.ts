@@ -95,8 +95,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: "hostError", message });
   }
   requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
-    this.post({ type: "approvalRequested", request });
-    return new Promise((resolve) => this.#approvals.set(request.id, resolve));
+    return new Promise((resolve) => {
+      this.#approvals.set(request.id, resolve);
+      this.post({ type: "approvalRequested", request });
+    });
   }
 
   post(message: ChatOutboundMessage): void {
@@ -107,6 +109,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       message.type !== "setMode" &&
       message.type !== "status" &&
       message.type !== "approvalRequested" &&
+      message.type !== "approvalResolved" &&
+      message.type !== "approvalRejected" &&
       message.type !== "fileSuggestions"
     ) {
       const bytes = Buffer.byteLength(JSON.stringify(message));
@@ -151,13 +155,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       case "approval": {
         const resolve = this.#approvals.get(message.id);
-        if (!resolve) return;
+        if (!resolve) {
+          this.post({
+            type: "approvalRejected",
+            id: message.id,
+            message: "This approval is no longer pending.",
+          });
+          return;
+        }
         this.#approvals.delete(message.id);
         resolve(
           message.decision === "approve_once"
             ? { decision: "approve_once" }
             : { decision: "deny", reason: "Denied in sidebar chat" },
         );
+        this.post({
+          type: "approvalResolved",
+          id: message.id,
+          decision: message.decision,
+        });
         break;
       }
     }

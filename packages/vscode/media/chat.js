@@ -12,6 +12,7 @@
   let mention;
   let suggestionPaths = [];
   let suggestionIndex = 0;
+  const approvalCards = new Map();
 
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -79,6 +80,7 @@
     assistant = undefined;
     refs = undefined;
     active = false;
+    approvalCards.clear();
     app.classList.remove("running");
     prompt.disabled = false;
     hideSuggestions();
@@ -183,6 +185,10 @@
       const actions = el("div", "actions");
       const deny = el("button", "deny", "Deny");
       const approve = el("button", "", "Approve once");
+      deny.type = "button";
+      approve.type = "button";
+      const approvalStatus = el("div", "approval-status", "Awaiting decision");
+      approvalStatus.setAttribute("role", "status");
       const decide = (decision) => {
         vscode.postMessage({
           type: "approval",
@@ -191,13 +197,38 @@
         });
         approve.disabled = true;
         deny.disabled = true;
+        approvalStatus.textContent = "Submitting decision…";
       };
       deny.addEventListener("click", () => decide("deny"));
       approve.addEventListener("click", () => decide("approve_once"));
       actions.append(deny, approve);
-      card.append(actions);
+      card.append(approvalStatus, actions);
+      approvalCards.set(message.request.id, {
+        card,
+        deny,
+        approve,
+        status: approvalStatus,
+      });
       assistant.parentElement.insertBefore(card, refs);
       scroll();
+    } else if (
+      message.type === "approvalResolved" ||
+      message.type === "approvalRejected"
+    ) {
+      const pending = approvalCards.get(message.id);
+      if (!pending) return;
+      if (message.type === "approvalResolved") {
+        pending.status.textContent =
+          message.decision === "approve_once"
+            ? "Approved — continuing…"
+            : "Denied";
+        pending.card.classList.add("resolved");
+        approvalCards.delete(message.id);
+      } else {
+        pending.status.textContent = message.message;
+        pending.approve.disabled = false;
+        pending.deny.disabled = false;
+      }
     } else if (message.type === "status") {
       active = message.status === "running" || message.status === "waiting";
       app.classList.toggle("running", active);

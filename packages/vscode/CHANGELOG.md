@@ -19,3 +19,5 @@
   not fail with an invalid line-range error.
 - Made mistaken directory-tool calls on explicit file mentions recoverable, so
   the model can retry with the file-reading tool instead of ending the run.
+- Fixed sidebar approve-once and deny controls by registering pending decisions
+  before rendering and acknowledging the host result in the approval card.
