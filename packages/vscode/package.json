@@ -30,10 +30,19 @@
     "onCommand:aiCodeAssistant.validate",
     "onCommand:aiCodeAssistant.cancel",
     "onCommand:aiCodeAssistant.setApiKey",
-    "onCommand:aiCodeAssistant.clearApiKey"
+    "onCommand:aiCodeAssistant.clearApiKey",
+    "onView:aiCodeAssistant.chat"
   ],
   "contributes": {
     "commands": [
+      {
+        "command": "aiCodeAssistant.openChat",
+        "title": "AI Code Assistant: Open Chat"
+      },
+      {
+        "command": "aiCodeAssistant.newChat",
+        "title": "AI Code Assistant: New Chat"
+      },
       {
         "command": "aiCodeAssistant.ask",
         "title": "AI Code Assistant: Ask About Workspace"
@@ -63,6 +72,26 @@
         "title": "AI Code Assistant: Clear Gemini API Key"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "aiCodeAssistant",
+          "title": "AI Code Assistant",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "aiCodeAssistant": [
+        {
+          "type": "webview",
+          "id": "aiCodeAssistant.chat",
+          "name": "Chat",
+          "icon": "media/icon.svg",
+          "contextualTitle": "AI Code Assistant"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "aiCodeAssistant.ask",
@@ -106,7 +135,8 @@
   "files": [
     "dist/extension.cjs",
     "README.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "media/icon.svg"
   ],
   "dependencies": {
     "@ai-code-assistant/core": "workspace:^",
