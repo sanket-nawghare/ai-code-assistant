@@ -21,6 +21,21 @@ The primary keyboard entry points are Ctrl+Alt+A (Cmd+Alt+A on macOS) to ask
 about the workspace and Ctrl+Alt+Escape (Cmd+Alt+Escape on macOS) to cancel the
 active run. All workflows remain available from the Command Palette.
 
+## Sidebar chat
+
+Select the AI Code Assistant icon in the Activity Bar to open the persistent
+chat sidebar. Choose **Ask**, **Preview edit**, **Apply reviewed edit**, or
+**Validate**, enter a request, and press **Send** or Ctrl+Enter (Cmd+Enter on
+macOS). Streaming model output, progress, source references, terminal status,
+and exact approve-once/deny controls stay in the conversation. Source chips
+open the referenced editor range; proposed changes still open in VS Code's
+native diff editor before approval.
+
+Use **Stop** to cancel the active run and **New chat** to cancel any current run
+and clear the visible conversation. Conversation replay is bounded and kept
+only in extension memory so a hidden or reconstructed sidebar can recover; it
+is not durable chat storage and is cleared when the extension host reloads.
+
 ## Data flow
 
 For each run, the host selects exactly one workspace folder and converts open
@@ -59,6 +74,8 @@ same core semantics as the CLI.
   provider boundary remains configurable.
 - The extension has no inline completion, code lenses, autonomous background
   runs, browser host, or virtual-workspace support.
+- Chat history is intentionally activation-scoped rather than a durable or
+  searchable transcript.
 - A run cannot span multiple workspace roots. Select one root when prompted.
 - Validation requires saved files, a local/remote Node 24 extension host, and
   Bubblewrap on the machine running the workspace extension host.
