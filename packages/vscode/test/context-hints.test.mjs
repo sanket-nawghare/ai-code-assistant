@@ -57,3 +57,25 @@ test("editor hints prioritize intent and stay below the SDK snippet budget", () 
   assert.equal(hints[1].origin, "open-document");
   assert.equal(hints[1].resource.path, "src/file-19.ts");
 });
+
+test("explicit file mentions take priority and use open buffer snapshots", () => {
+  const hints = buildEditorContextHints("workspace", {
+    documents: [
+      { path: "src/active.ts", text: "active", version: 1 },
+      { path: "src/approval.ts", text: "approval", version: 4 },
+    ],
+    selections: [{ path: "src/active.ts", startLine: 1, endLine: 1 }],
+    diagnostics: [],
+    activeDocumentPath: "src/active.ts",
+    referencedPaths: ["src/approval.ts", "src/closed.ts"],
+  });
+
+  assert.deepEqual(
+    hints.slice(0, 2).map((hint) => hint.resource.path),
+    ["src/approval.ts", "src/closed.ts"],
+  );
+  assert.equal(hints[0].origin, "host");
+  assert.equal(hints[0].snapshot.version, "vscode-document:4");
+  assert.equal(hints[1].snapshot, undefined);
+  assert.equal(hints[2].origin, "selection");
+});

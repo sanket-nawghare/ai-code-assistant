@@ -4,6 +4,7 @@ export type ChatMode = "question" | "preview" | "apply" | "validate";
 export type ChatInboundMessage =
   | { type: "submit"; prompt: string; mode: ChatMode }
   | { type: "cancel" | "newChat" | "setApiKey" | "ready" }
+  | { type: "fileQuery"; query: string }
   | { type: "openReference"; path: string; startLine: number; endLine: number }
   | { type: "approval"; id: string; decision: "approve_once" | "deny" };
 export type ChatOutboundMessage =
@@ -27,7 +28,8 @@ export type ChatOutboundMessage =
       summary: string;
       error?: string;
     }
-  | { type: "hostError"; message: string };
+  | { type: "hostError"; message: string }
+  | { type: "fileSuggestions"; query: string; paths: readonly string[] };
 
 const MODES = new Set<ChatMode>(["question", "preview", "apply", "validate"]);
 export function parseChatInbound(
@@ -35,6 +37,12 @@ export function parseChatInbound(
 ): ChatInboundMessage | undefined {
   if (!value || typeof value !== "object") return undefined;
   const message = value as Record<string, unknown>;
+  if (
+    message.type === "fileQuery" &&
+    typeof message.query === "string" &&
+    message.query.length <= 200
+  )
+    return { type: "fileQuery", query: message.query };
   if (
     message.type === "cancel" ||
     message.type === "newChat" ||
