@@ -21,3 +21,5 @@
   the model can retry with the file-reading tool instead of ending the run.
 - Fixed sidebar approve-once and deny controls by registering pending decisions
   before rendering and acknowledging the host result in the approval card.
+- Save created and updated documents after an approved apply-mode editor change,
+  and report a partial failure instead of claiming an unsaved buffer succeeded.

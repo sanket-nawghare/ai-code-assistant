@@ -31,6 +31,12 @@ and exact approve-once/deny controls stay in the conversation. Source chips
 open the referenced editor range; proposed changes still open in VS Code's
 native diff editor before approval.
 
+**Preview edit** reviews and approves a proposal without changing any file.
+**Apply reviewed edit** applies the approved `WorkspaceEdit` and saves each
+created or updated document to disk. If VS Code cannot save a document, the run
+reports a partial failure and leaves the dirty editor available for manual
+review and saving.
+
 Type `@` in the composer to search workspace files, then select a suggestion
 with the mouse or the arrow keys and Enter. For example:
 
