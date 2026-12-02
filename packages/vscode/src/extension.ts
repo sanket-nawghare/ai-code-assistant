@@ -266,7 +266,15 @@ class ExtensionRuntime implements vscode.Disposable {
         },
         showProposal: (proposal) =>
           showProposalDiffs(workspace, proposal, bridge),
-        requestApproval: (request) => this.#chat.requestApproval(request),
+        requestApproval: (request) =>
+          this.#chat.requestApproval(
+            request,
+            request.kind === "command.execute"
+              ? "execute"
+              : mode === "apply"
+                ? "apply"
+                : "preview",
+          ),
         showResult: (result) => {
           this.#output.info(`Run ${result.status}: ${result.summary}`);
           this.#chat.result(result);

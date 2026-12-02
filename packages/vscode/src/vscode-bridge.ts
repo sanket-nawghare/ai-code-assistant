@@ -8,6 +8,7 @@ import type {
   EditorBufferSnapshot,
   EditorEditHost,
 } from "./editor-workspace.js";
+import { saveAppliedFiles } from "./editor-save.js";
 
 function relativeDocumentPath(
   folder: vscode.WorkspaceFolder,
@@ -100,7 +101,19 @@ export class VsCodeEditorBridge
         );
       }
     }
-    return vscode.workspace.applyEdit(edit, { isRefactoring: true });
+    const accepted = await vscode.workspace.applyEdit(edit, {
+      isRefactoring: true,
+    });
+    if (!accepted) return false;
+    await saveAppliedFiles(proposal.operations, async (path) => {
+      const uri = vscode.Uri.joinPath(this.folder.uri, path);
+      const document =
+        vscode.workspace.textDocuments.find(
+          (candidate) => candidate.uri.toString() === uri.toString(),
+        ) ?? (await vscode.workspace.openTextDocument(uri));
+      return document.save();
+    });
+    return true;
   }
 
   async openDiff(input: {
