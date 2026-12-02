@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CONVERSATION_MAX_CHARACTERS,
+  CONVERSATION_MAX_MESSAGES,
   createAssistant,
   DeterministicFakeProvider,
   SdkError,
@@ -58,6 +60,52 @@ test("deterministic fake provider supports success and failure fixtures", async 
   assert.equal(failed.status, "failed");
   assert.equal(failed.error?.code, "PROVIDER_TIMEOUT");
   await failedAssistant.dispose();
+});
+
+test("supplies bounded conversation history with the current request", async () => {
+  const provider = new DeterministicFakeProvider({
+    type: "success",
+    chunks: ["follow-up answer"],
+  });
+  const assistant = createAssistant({ provider, workspace: workspace() });
+  const session = await assistant.createSession({ workspaceId: "workspace" });
+  const result = await session.start({
+    input: "Now make that change.",
+    conversation: [
+      { role: "user", content: "Explain src/value.ts." },
+      { role: "assistant", content: "It exports the current value." },
+    ],
+  }).result;
+
+  assert.equal(result.status, "completed");
+  assert.match(provider.requests[0].input, /Explain src\/value\.ts/);
+  assert.match(provider.requests[0].input, /It exports the current value/);
+  assert.match(provider.requests[0].input, /Now make that change/);
+  assert.throws(
+    () =>
+      session.start({
+        input: "too many",
+        conversation: Array.from(
+          { length: CONVERSATION_MAX_MESSAGES + 1 },
+          () => ({ role: "user", content: "message" }),
+        ),
+      }),
+    (error) => error instanceof SdkError && error.code === "INVALID_INPUT",
+  );
+  assert.throws(
+    () =>
+      session.start({
+        input: "too large",
+        conversation: [
+          {
+            role: "user",
+            content: "x".repeat(CONVERSATION_MAX_CHARACTERS + 1),
+          },
+        ],
+      }),
+    (error) => error instanceof SdkError && error.code === "INVALID_INPUT",
+  );
+  await assistant.dispose();
 });
 
 test("cancellation is bounded even when a provider ignores abort", async () => {
