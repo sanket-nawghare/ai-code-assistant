@@ -53,6 +53,10 @@ Use **Stop** to cancel the active run and **New chat** to cancel any current run
 and clear the visible conversation. Conversation replay is bounded and kept
 only in extension memory so a hidden or reconstructed sidebar can recover; it
 is not durable chat storage and is cleared when the extension host reloads.
+Earlier user and assistant turns in the current chat are also sent as bounded,
+untrusted conversation context so follow-up requests can refer to prior work.
+The transcript is scoped to one workspace, resets when the selected workspace
+changes, and is cleared by **New chat**.
 
 ## Data flow
 

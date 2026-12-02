@@ -1,4 +1,6 @@
 export {
+  CONVERSATION_MAX_CHARACTERS,
+  CONVERSATION_MAX_MESSAGES,
   SDK_CONTRACT_VERSION,
   RUN_EVENT_SCHEMA_VERSION,
   createAssistant,
@@ -73,6 +75,7 @@ export type {
   ContextSelectionRequest,
   ContextSelectionResult,
   ContextSnippetOrigin,
+  ConversationMessage,
   HostContextHint,
   HostContextOrigin,
   HostContextSnapshot,

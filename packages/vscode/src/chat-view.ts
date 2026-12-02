@@ -60,6 +60,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (mode) this.post({ type: "setMode", mode });
   }
   newChat(): void {
+    for (const resolve of this.#approvals.values())
+      resolve({ decision: "deny", reason: "Started a new chat" });
+    this.#approvals.clear();
     this.post({ type: "newChat" });
   }
   beginTurn(prompt: string, mode: ChatMode, context: string): void {

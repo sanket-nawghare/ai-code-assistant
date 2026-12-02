@@ -876,6 +876,7 @@ export interface CreateSessionInput {
 
 export interface StartRunInput {
   input: string;
+  conversation?: readonly ConversationMessage[];
   signal?: AbortSignal;
   limits?: Partial<ResourceLimits>;
   metadata?: Readonly<Record<string, string>>;
@@ -883,6 +884,11 @@ export interface StartRunInput {
   editing?: EditingRunOptions;
   execution?: ExecutionRunOptions;
   recovery?: RecoveryRunOptions;
+}
+
+export interface ConversationMessage {
+  role: "user" | "assistant";
+  content: string;
 }
 
 export interface EditingRunOptions {

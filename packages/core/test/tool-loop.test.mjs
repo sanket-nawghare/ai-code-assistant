@@ -160,6 +160,40 @@ test("runs a bounded read-only model/tool loop and returns grounded references",
   assert.doesNotMatch(JSON.stringify(context.payload), /token === 'ok'/);
 });
 
+test("uses prior user turns to select context for a vague follow-up", async () => {
+  const provider = {
+    kind: "conversation-context-provider",
+    requests: [],
+    async capabilities() {
+      return { contractVersion: 1, streaming: true };
+    },
+    async *stream(request) {
+      this.requests.push(request);
+      yield { type: "text.delta", text: "Applied the requested follow-up." };
+      yield { type: "completed" };
+    },
+  };
+  const assistant = createAssistant({
+    provider,
+    workspace: repositoryWorkspace(),
+  });
+  const session = await assistant.createSession({ workspaceId: "repository" });
+  const result = await session.start({
+    input: "Do that.",
+    conversation: [
+      { role: "user", content: "Explain how authenticate checks the token." },
+      { role: "assistant", content: "It compares the token with ok." },
+    ],
+    context: {},
+  }).result;
+
+  assert.equal(result.status, "completed");
+  assert.equal(result.references[0].resource.path, "src/auth.ts");
+  assert.match(provider.requests[0].input, /Earlier conversation/);
+  assert.match(provider.requests[0].input, /Current user request: Do that\./);
+  await assistant.dispose();
+});
+
 test("validates schemas and refuses tools outside the read-only set", async () => {
   for (const [toolCall, code] of [
     [

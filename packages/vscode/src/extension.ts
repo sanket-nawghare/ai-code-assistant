@@ -13,6 +13,7 @@ import {
   type WorkspaceSelectionHost,
 } from "./configuration.js";
 import { evaluateHostCapabilities } from "./capabilities.js";
+import { ConversationTranscript } from "./conversation.js";
 import { buildEditorContextHints } from "./context-hints.js";
 import { CHAT_VIEW_ID, type ChatMode, ChatViewProvider } from "./chat-view.js";
 import { showProposalDiffs } from "./editor-edits.js";
@@ -36,6 +37,7 @@ class ExtensionRuntime implements vscode.Disposable {
   );
   readonly #disposables: vscode.Disposable[] = [];
   readonly #runs = new RunLifecycle();
+  readonly #conversation = new ConversationTranscript();
   readonly #chat: ChatViewProvider;
   #disposed = false;
   #lastFolder: vscode.WorkspaceFolder | undefined;
@@ -47,6 +49,8 @@ class ExtensionRuntime implements vscode.Disposable {
       cancel: () => this.#cancelRun(),
       newChat: async () => {
         await this.#runs.cancel("Started a new chat");
+        this.#conversation.clear();
+        this.#chat.newChat();
       },
       setApiKey: () => this.#setApiKey(),
       fileQuery: (query) => this.#suggestFiles(query),
@@ -66,6 +70,7 @@ class ExtensionRuntime implements vscode.Disposable {
     register("aiCodeAssistant.openChat", () => this.#chat.reveal());
     register("aiCodeAssistant.newChat", async () => {
       await this.#runs.cancel("Started a new chat");
+      this.#conversation.clear();
       await this.#chat.reveal();
       this.#chat.newChat();
     });
@@ -132,6 +137,10 @@ class ExtensionRuntime implements vscode.Disposable {
       return;
     }
     this.#lastFolder = folder;
+    if (this.#conversation.bindWorkspace(folder.uri.toString())) {
+      this.#chat.newChat();
+      this.#chat.progress("Conversation reset for the selected workspace.");
+    }
     await this.#run(folder, key, prompt, mode);
   }
 
@@ -142,6 +151,8 @@ class ExtensionRuntime implements vscode.Disposable {
     mode: ChatMode,
   ): Promise<void> {
     const bridge = new VsCodeEditorBridge(folder);
+    const conversationGeneration = this.#conversation.generation;
+    let streamedReply = "";
     let session:
       | Awaited<ReturnType<ReturnType<typeof createAssistant>["createSession"]>>
       | undefined;
@@ -229,6 +240,7 @@ class ExtensionRuntime implements vscode.Disposable {
         ...(activePath ? { activeDocumentPath: activePath } : {}),
         referencedPaths: extractFileMentions(prompt),
       });
+      const conversation = this.#conversation.snapshot();
       this.#chat.beginTurn(
         prompt,
         mode,
@@ -236,6 +248,7 @@ class ExtensionRuntime implements vscode.Disposable {
       );
       const run = session.start({
         input: prompt,
+        ...(conversation.length === 0 ? {} : { conversation }),
         context: { hints },
         ...(mode === "preview"
           ? { editing: { mode: "preview" as const } }
@@ -245,12 +258,13 @@ class ExtensionRuntime implements vscode.Disposable {
       });
       releaseRun = this.#runs.begin((reason) => run.cancel(reason));
       this.#output.clear();
-      await presentRun(run, {
+      const result = await presentRun(run, {
         setStatus: (status) => {
           this.#status.text = `$(sparkle) AI Assistant: ${status}`;
           this.#chat.status(status);
         },
         append: (text) => {
+          streamedReply += text;
           this.#output.append(text);
           this.#chat.append(text);
         },
@@ -280,11 +294,31 @@ class ExtensionRuntime implements vscode.Disposable {
           this.#chat.result(result);
         },
       });
+      const visibleReply = streamedReply.trim();
+      const conversationReply =
+        visibleReply && visibleReply !== result.summary
+          ? `${visibleReply}\n\nRun outcome: ${result.summary}`
+          : result.summary;
+      this.#conversation.appendTurn(
+        prompt,
+        conversationReply,
+        conversationGeneration,
+      );
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Unknown editor host failure.";
       this.#output.error(message);
-      this.#chat.error(message);
+      if (this.#conversation.generation === conversationGeneration) {
+        this.#chat.error(message);
+        const visibleReply = streamedReply.trim();
+        this.#conversation.appendTurn(
+          prompt,
+          visibleReply
+            ? `${visibleReply}\n\nThe run failed: ${message}`
+            : `The run failed: ${message}`,
+          conversationGeneration,
+        );
+      }
     } finally {
       releaseRun?.();
       await session?.close().catch(() => undefined);

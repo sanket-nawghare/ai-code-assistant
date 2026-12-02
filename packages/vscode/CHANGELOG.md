@@ -25,3 +25,5 @@
   and report a partial failure instead of claiming an unsaved buffer succeeded.
 - Label preview approvals as non-writing and apply approvals as “Apply and save”
   so the sidebar communicates the selected workflow before confirmation.
+- Retain bounded user and assistant turns for follow-up requests in the current
+  sidebar chat, with explicit reset on New Chat and workspace changes.
