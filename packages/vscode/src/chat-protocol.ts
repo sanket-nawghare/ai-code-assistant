@@ -20,7 +20,11 @@ export type ChatOutboundMessage =
       endLine: number;
       status: string;
     }
-  | { type: "approvalRequested"; request: ApprovalRequest }
+  | {
+      type: "approvalRequested";
+      request: ApprovalRequest;
+      intent: "preview" | "apply" | "execute";
+    }
   | {
       type: "approvalResolved";
       id: string;

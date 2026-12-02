@@ -94,10 +94,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   error(message: string): void {
     this.post({ type: "hostError", message });
   }
-  requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
+  requestApproval(
+    request: ApprovalRequest,
+    intent: "preview" | "apply" | "execute" = "execute",
+  ): Promise<ApprovalDecision> {
     return new Promise((resolve) => {
       this.#approvals.set(request.id, resolve);
-      this.post({ type: "approvalRequested", request });
+      this.post({ type: "approvalRequested", request, intent });
     });
   }
 

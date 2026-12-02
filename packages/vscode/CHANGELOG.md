@@ -23,3 +23,5 @@
   before rendering and acknowledging the host result in the approval card.
 - Save created and updated documents after an approved apply-mode editor change,
   and report a partial failure instead of claiming an unsaved buffer succeeded.
+- Label preview approvals as non-writing and apply approvals as “Apply and save”
+  so the sidebar communicates the selected workflow before confirmation.

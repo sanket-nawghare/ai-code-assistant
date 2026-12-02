@@ -61,6 +61,8 @@ test("sidebar manifest and source enforce a constrained accessible webview", asy
   assert.match(source, /aria-label="Workflow"/);
   assert.match(client, /document\.createTextNode\(message\.text\)/);
   assert.match(client, /Approved — continuing/);
+  assert.match(client, /Apply and save/);
+  assert.match(client, /Preview only — no workspace files will be changed/);
   assert.match(client, /approvalRejected/);
   assert.match(client, /approve\.type = "button"/);
   assert.doesNotMatch(`${source}\n${client}`, /innerHTML|eval\(/);
@@ -68,7 +70,9 @@ test("sidebar manifest and source enforce a constrained accessible webview", asy
   assert.match(source, /#historyBytes > 262_144/);
   assert.ok(
     source.indexOf("this.#approvals.set(request.id, resolve)") <
-      source.indexOf('this.post({ type: "approvalRequested", request })'),
+      source.indexOf(
+        'this.post({ type: "approvalRequested", request, intent })',
+      ),
     "approval handlers must be registered before the card is dispatched",
   );
 });

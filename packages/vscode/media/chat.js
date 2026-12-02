@@ -184,10 +184,26 @@
       card.append(el("strong", "", message.request.payload.summary));
       const actions = el("div", "actions");
       const deny = el("button", "deny", "Deny");
-      const approve = el("button", "", "Approve once");
+      const approve = el(
+        "button",
+        "",
+        message.intent === "apply"
+          ? "Apply and save"
+          : message.intent === "preview"
+            ? "Accept preview"
+            : "Approve once",
+      );
       deny.type = "button";
       approve.type = "button";
-      const approvalStatus = el("div", "approval-status", "Awaiting decision");
+      const approvalStatus = el(
+        "div",
+        "approval-status",
+        message.intent === "apply"
+          ? "Approval will change and save workspace files."
+          : message.intent === "preview"
+            ? "Preview only — no workspace files will be changed."
+            : "Approval will execute the displayed validation command.",
+      );
       approvalStatus.setAttribute("role", "status");
       const decide = (decision) => {
         vscode.postMessage({
