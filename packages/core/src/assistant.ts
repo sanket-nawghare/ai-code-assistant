@@ -500,6 +500,11 @@ class FoundationRun implements RunHandle {
             : []),
           "Cite relevant workspace paths and line ranges. If evidence is insufficient, say so.",
           `Current user request: ${this.#input.input}`,
+          ...(this.#input.editing === undefined
+            ? []
+            : [
+                "Editing requirement: before proposing an update, use workspace_read as many times as needed to read every line of the target file. The change_propose content field for an update replaces the entire file, so include the complete desired file with all unrelated content preserved exactly. Never submit only the changed snippet, a diff, or placeholder text. If the complete file cannot be read within the available limits, do not propose the update.",
+              ]),
           "Evidence:",
           selection.prompt,
         ].join("\n\n");
