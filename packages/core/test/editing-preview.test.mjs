@@ -72,7 +72,18 @@ class EditingProvider {
   async *stream(request) {
     this.calls += 1;
     if (this.calls === 1) {
-      assert.ok(request.tools.some((tool) => tool.name === "change_propose"));
+      const changeTool = request.tools.find(
+        (tool) => tool.name === "change_propose",
+      );
+      assert.ok(changeTool);
+      assert.match(changeTool.description, /complete replacement file/i);
+      assert.match(
+        changeTool.parameters.properties.operations.items.properties.content
+          .description,
+        /complete desired file contents/i,
+      );
+      assert.match(request.input, /read every line of the target file/i);
+      assert.match(request.input, /include the complete desired file/i);
       yield {
         type: "tool.call",
         id: "change-1",

@@ -12,7 +12,7 @@ export const CHANGE_PROPOSAL_TOOL: ProviderToolDefinition = Object.freeze({
   type: "function",
   name: "change_propose",
   description:
-    "Propose bounded create, update, or delete operations for explicit host review.",
+    "Propose bounded create, update, or delete operations for explicit host review. For an update, content is the complete replacement file, not a patch or excerpt: read every line of the current file first, preserve all unrelated content exactly, and include it in content.",
   parameters: {
     type: "object",
     properties: {
@@ -24,9 +24,22 @@ export const CHANGE_PROPOSAL_TOOL: ProviderToolDefinition = Object.freeze({
         items: {
           type: "object",
           properties: {
-            kind: { type: "string", enum: ["create", "update", "delete"] },
-            path: { type: "string", minLength: 1 },
-            content: { type: "string" },
+            kind: {
+              type: "string",
+              enum: ["create", "update", "delete"],
+              description:
+                "Use update for an existing file, create for a new file, or delete to remove a file.",
+            },
+            path: {
+              type: "string",
+              minLength: 1,
+              description: "Workspace-relative file path.",
+            },
+            content: {
+              type: "string",
+              description:
+                "Required for create and update. For update, the COMPLETE desired file contents including every unchanged line; never provide only the changed snippet, a diff, or an ellipsis. Omit for delete.",
+            },
           },
           required: ["kind", "path"],
           additionalProperties: false,
