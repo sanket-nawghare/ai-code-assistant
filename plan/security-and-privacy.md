@@ -23,19 +23,31 @@ The user and configured host policy establish intent. Model output, repository f
 
 The library starts in read-only mode unless the host deliberately supplies another policy. MVP has no unattended execution mode. Denial is not a reason to seek an equivalent action through another tool.
 
+Policy is captured when a run starts. Expanding authority requires a new run;
+an active run may only be cancelled or further restricted. The normative MVP
+workspace, exclusion, disclosure, credential, telemetry, and retention defaults
+are recorded in [Decision 0007](../docs/decisions/0007-workspace-access-and-default-security-policy.md).
+
 ## Repository access
 
 - Restrict access to a declared canonical workspace root. Define handling for nested repositories, submodules, symlinks, generated files, binaries, and very large files.
 - Observe ignore rules by default and allow explicit exclusions that remain authoritative even when a model requests a file.
+- Apply exclusion precedence in this order: hard security exclusions, host explicit exclusions, repository ignore rules, then size/type eligibility. Ordinary includes cannot override a higher-priority exclusion.
 - Protect version-control metadata and assistant state directories from model-generated edits.
 - Secret detection is defense in depth, not a complete guarantee. Allow users to inspect selected context and configure exclusions before cloud requests.
 - Make provider disclosure visible in host setup: selected source text and prompts may leave the machine. Do not describe cloud-backed operation as offline.
+- Require acknowledgement before the first cloud run for a workspace and again when provider or data-use tier changes. Unknown tiers fail closed for repository content; the Gemini free tier is limited to synthetic/non-sensitive fixtures.
 
 ## Commands and isolation
 
 Approval is not a sandbox. Project tests and scripts can execute arbitrary project code even when invoked through a familiar command name.
 
-Phase 00 chooses the supported execution boundary for the first operating system. Enforce filesystem, network, environment, and process limits where available. Report the actual guarantees through adapter capabilities. If a requested restricted mode cannot be enforced, reject it; do not silently fall back to unrestricted execution. An explicitly supported unsandboxed local mode requires a clear host warning and explicit selection.
+The initial Ubuntu executor uses Bubblewrap with deny-by-default mounts, an
+ephemeral workspace overlay, no host network, a cleared/allowlisted environment,
+and PID/session isolation. Sandboxed validation is the only MVP execution mode;
+there is no unsandboxed fallback. Hard CPU, memory, disk, syscall, and
+kernel-exploit isolation are not promised, and requests requiring them fail
+closed. See [Decision 0008](../docs/decisions/0008-initial-command-isolation.md).
 
 Use executable/argument arrays for initial commands; defer shell pipelines and arbitrary script strings. Inherit a minimal environment, exclude provider tokens, and pass only approved variables. Manage the process tree on timeout and cancellation. Cap output; apply redaction before storage or UI events. Output is untrusted context for later model requests.
 
